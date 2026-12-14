@@ -387,7 +387,7 @@ public struct ProviderError: Error, LocalizedError, Equatable, Sendable {
     public var menuSummary: String {
         switch kind {
         case .paused:
-            return "\(provider.displayName)：已暂停自动查询，更新后点「立即刷新」重试"
+            return "\(provider.displayName)：查询已暂停，请检查 CLI 版本后再试"
         default:
             return messageWithProviderName
         }
@@ -399,7 +399,7 @@ public struct ProviderError: Error, LocalizedError, Equatable, Sendable {
         case .timeout:
             return ProviderError(provider: provider, kind: .timeout, userMessage: "读取 \(provider.displayName) 额度超时")
         case .cancelled:
-            return ProviderError(provider: provider, kind: .cancelled, userMessage: "已取消 \(provider.displayName) 刷新")
+            return ProviderError(provider: provider, kind: .cancelled, userMessage: "已取消 \(provider.displayName) 额度查询")
         case let .outputLimitExceeded(msg):
             return ProviderError(
                 provider: provider,
@@ -504,7 +504,7 @@ public struct ProviderError: Error, LocalizedError, Equatable, Sendable {
         return ProviderError(
             provider: provider,
             kind: .processFailed,
-            userMessage: "\(cliName) 执行失败\(codeSuffix)，请点击重试",
+            userMessage: "\(cliName) 执行失败\(codeSuffix)，请稍后重试",
             diagnosticDetail: rawDetail
         )
     }

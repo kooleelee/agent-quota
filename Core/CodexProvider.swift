@@ -68,7 +68,7 @@ public struct CodexProvider: UsageProvider, Sendable {
     ) throws -> ProviderSnapshot {
         // Check pre-start cancellation before spawning child (R2-03).
         if terminationGuard.stopReason == .cancelled {
-            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 刷新")
+            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
         }
 
         let stdinPipe = Pipe()
@@ -112,7 +112,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         }
 
         if terminationGuard.stopReason == .cancelled {
-            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 刷新")
+            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
         }
 
         let deadline = UptimeClock.now() + timeoutSeconds
@@ -124,7 +124,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             case .timeout:
                 throw ProviderError(provider: .codex, kind: .timeout, userMessage: "读取 Codex 额度超时")
             case .cancelled:
-                throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 刷新")
+                throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
             case .outputLimitExceeded:
                 throw ProviderError(provider: .codex, kind: .outputLimitExceeded, userMessage: "Codex 输出超出安全上限")
             case .none, .completed:

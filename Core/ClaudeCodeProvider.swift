@@ -108,7 +108,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     /// still returns only after the shared run ends, and then throws `.cancelled` so its result is discarded.
     public func fetch() async throws -> ProviderSnapshot {
         if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 刷新")
+            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
         }
         let task: Task<ProviderSnapshot, Error> = try runState.withLock { s in
             if let running = s.inFlight {
@@ -146,12 +146,12 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         } catch {
             // PC-03: a cancelled waiter always surfaces `.cancelled` even if the shared run later failed.
             if Task.isCancelled {
-                throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 刷新")
+                throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
             }
             throw error
         }
         if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 刷新")
+            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
         }
         return snapshot
     }
@@ -267,7 +267,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         ProviderError(
             provider: .claudeCode,
             kind: .paused,
-            userMessage: "claude /usage 未在本地执行（Claude Code 版本可能有变化），为避免消耗额度已暂停自动查询；可先将 Claude Code 更新到最新版，再点击重试"
+            userMessage: "Claude Code 未在本地执行 /usage。为避免消耗额度，请先检查 CLI 版本，勿重复查询。"
         )
     }
 
@@ -362,7 +362,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
                 throw ProviderError(
                     provider: .claudeCode,
                     kind: .networkFailure,
-                    userMessage: "暂时未取到 Claude Code 额度（网络或服务暂不可用），稍后会自动重试",
+                    userMessage: "暂时未取到 Claude Code 额度（网络或服务暂不可用），请稍后重试",
                     diagnosticDetail: snippet.isEmpty ? nil : snippet
                 )
             }

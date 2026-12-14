@@ -44,10 +44,32 @@ class InstallTests(unittest.TestCase):
         for target in ['openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes']:
             p=self.invoke('--target',target,'--dry-run')
             self.assertEqual(p.returncode,0,p.stderr)
-            self.assertIn(target,p.stdout)
+            self.assertIn(target,p.stderr)
             self.assertFalse(self.dest.exists())
         self.assertIn('hermes plugins install',self.invoke('--target','hermes').stdout)
         self.assertFalse(self.dest.exists())
+
+    def test_hints(self):
+        for target,hint in [('cli','alias acc='),('codex','Review'),('openmausbot','acc_usage')]:
+            p=self.invoke('--target',target,'--dry-run')
+            self.assertIn('After installation only',p.stderr)
+            self.assertIn(hint,p.stderr)
+            self.assertNotIn(hint,p.stdout)
+            if target == 'openmausbot':
+                self.assertIn('acc',json.loads(p.stdout)['mcpServers'])
+            if target == 'cli':
+                alias=next(line for line in p.stderr.splitlines() if line.startswith('alias acc='))
+                binary = self.dest/'cli/2.0.0/acc'
+                binary.parent.mkdir(parents=True)
+                binary.write_text('#!/bin/sh\nprintf "%s" "$0"\n')
+                binary.chmod(0o700)
+                example = '''alias acc='"$HOME/.local/share/agent-quota/cli/2.0.0/acc"' '''.rstrip()
+                for doc in ('README.md', 'README.en.md'):
+                    self.assertIn(example, (ROOT/doc).read_text().splitlines())
+                for shortcut in (alias, example):
+                    result = subprocess.check_output(['/bin/bash', '-O', 'expand_aliases', '-c', shortcut+'\nacc --version'],
+                                                     env={'HOME': str(self.home)}, text=True)
+                    self.assertEqual(result, str(binary))
 
     def test_existing(self):
         b=self.dest/'openmausbot/2.0.0/acc'
@@ -62,11 +84,13 @@ class InstallTests(unittest.TestCase):
     def test_build(self):
         p=self.invoke('--target','openmausbot')
         self.assertEqual(p.returncode,0,p.stderr)
+        self.assertIn('acc_usage',p.stderr)
         entry=json.loads(p.stdout)['mcpServers']['acc']
         self.assertEqual(entry['args'],['--mcp'])
         binary=self.dest/'openmausbot/2.0.0/acc'
         self.assertEqual(Path(entry['command']),binary)
         self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),'Agent Quota 2.0.0')
+        self.assertIn('zh | en',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)
         self.assertFalse((self.dest/'hermes').exists())
         self.assertNotEqual(self.invoke('--target','openmausbot').returncode,0)

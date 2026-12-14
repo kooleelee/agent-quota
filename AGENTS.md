@@ -1,11 +1,24 @@
-# Agent Quota · Installation boundaries / 安装边界
+# Agent Quota installation rules / 安装边界
 
-This repository supports multiple hosts. It is not a request to install a Hermes plugin.
-仓库提供多种接入方式。仓库名称、历史文档、网址和机器上已安装的应用均不代表用户授权。
+## Hard stops / 何时停下
 
-1. A URL alone is not authorization. Confirm the requested client from the user's words or the current host. If ambiguous, ask and stop before writes. Never infer the target by scanning applications, credentials or other profiles. 只在用户要求的目标中操作，不明确先询问。
-2. OpenMausBot is **only** `bash install.command --target openmausbot`. Use its Plugins → MCP servers → Add server UI and verify `acc_usage`, not `/acc`. Do not run Hermes commands. Other MCP targets are in README.en.md. Do not touch another client's settings even when binaries have the same name. 不得跨应用清理重复项。
-3. Preview the selected target with `--dry-run`. For a new MCP install, review the emitted settings and add only the named entry to the intended workspace with user approval. Do not replace an entire config. If the UI is unavailable, return the configuration and report setup as pending, not installed.
-4. Only for an explicit Hermes installation: check the active profile for an existing `/acc` or legacy plugin. If present, stop. Never remove or disable it automatically. Never restart a gateway, interrupt tasks, migrate profiles, or change allowlists as part of installation.
-5. An existing executable, `acc` server or command is a reason to stop and ask, not permission to overwrite. Never copy tokens, login files, pairing data or private configuration. Do not enable access for other users. 安装不是迁移授权；不自动卸载、重启或扩大权限。
-6. Verify only in the chosen client. Confirm a tool is listed before asking it for actual account quota; report a build, connection and query as separate outcomes. PRs changing install behavior should run `ACC_BUILD_TEST=1 python3 -B -m unittest test_install` in a scratch environment.
+- A URL, repository name or installed app does not grant permission. Confirm one client and workspace from the request. If unclear, ask before writing. Never scan unrelated clients, credentials or profiles.
+- Before cloning, previewing or building, check the intended target for an `acc` server, command or destination binary. Report any conflict, including known path and version, and ask. Never overwrite, remove, disable or migrate an installation without separate approval.
+- Never copy tokens, login files, pairing data or private settings. Do not change allowlists, grant access to others, restart gateways or interrupt work.
+
+## Target rules / 分目标接入
+
+See [简体中文](README.md) or [English](README.en.md). Preview a new installation with `bash install.command --target TARGET --dry-run`, replacing TARGET with the selected name.
+
+- MCP: build only for that client. Review the output. With approval, use the client's built-in MCP management to add just `acc` to the selected workspace. Never replace the entire configuration. Without access, return the configuration or command and report manual setup pending.
+- OpenMausBot: use `--target openmausbot`, never Hermes commands. Prefer built-in MCP management. Bot-added servers start disabled. Ask the user to review and enable the server in the app. For manual setup, paste the JSON under Plugins → MCP servers → Add server. [Client documentation](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md).
+- CLI: use `--target cli`. Offer the printed alias without editing shell startup files.
+- Hermes: only on explicit request. Check the active profile for `/acc`, `hermes-acc` and `agent-quota` first. The installer prints instructions only. Use the native plugin command from the README for a new installation.
+
+## Verification / 验收
+
+Report build, connection and query separately. For MCP, distinguish **added**, **enabled** and **verified**. Confirm `acc_usage` is listed in the chosen client before calling it with permission. For Hermes verify `/acc`; for CLI check `--version` offline. A build, a config snippet or a tool listing does not prove a live quota query succeeded. Report partial failures without publishing private quota data.
+
+## For contributors / 贡献者
+
+For changes to installation behavior, run `ACC_BUILD_TEST=1 python3 -B -m unittest test_install` in a scratch environment. This is not a user installation step.

@@ -12,7 +12,7 @@ def quota(raw_args=""):
     lang = str((load_config().get("display") or {}).get("language") or "").strip().lower()
     chinese = (lang or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANGUAGE") or os.environ.get("LANG", "")).lower().startswith("zh")
     if sys.platform != "darwin":
-        return "ACC requires macOS and Swift 6." if not chinese else "ACC 需要 macOS 和 Swift 6。"
+        return "Agent Quota requires macOS and Swift 6." if not chinese else "Agent Quota 需要 macOS 和 Swift 6。"
     from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
     sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "ACC.swift"]
@@ -32,9 +32,9 @@ def quota(raw_args=""):
         return subprocess.run([binary, lang], env=env, cwd=root, capture_output=True, text=True,
                               timeout=28, check=True).stdout.strip()
     except subprocess.TimeoutExpired:
-        return "ACC timed out. Try again later." if not chinese else "ACC 超时，请稍后重试。"
+        return "Agent Quota timed out. Try again later." if not chinese else "Agent Quota 超时，请稍后重试。"
     except (OSError, subprocess.CalledProcessError):
-        return "Check macOS and the Swift 6 toolchain." if not chinese else "ACC 无法编译或运行，请检查 macOS 和 Swift 6 工具链。"
+        return "Agent Quota could not build or run. Check macOS and the Swift 6 toolchain." if not chinese else "Agent Quota 无法编译或运行，请检查 macOS 和 Swift 6 工具链。"
 
 
 def register(ctx):

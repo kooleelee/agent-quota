@@ -62,10 +62,19 @@ def main():
     target = args.target[0]
     binary = Path.home()/'.local'/'share'/'agent-quota'/target/VERSION/'acc'
     if args.dry_run:
-        print('Preview / 预览: '+target)
+        print('Preview only / 仅预览: '+target, file=sys.stderr)
     elif target != 'hermes':
         install(binary)
-        print('Built for '+target+' only. No client settings changed. / 仅已编译，未写入客户端配置。',file=sys.stderr)
+        print(f'Built for {target}. No client settings changed. / 编译完成，未修改客户端配置。', file=sys.stderr)
+    if args.dry_run and target != 'hermes':
+        print('After installation only / 以下操作仅适用于正式安装后：', file=sys.stderr)
+    if target == 'cli':
+        print('Optional shell shortcut / 可选终端别名（仅当前会话）：', file=sys.stderr)
+        print('alias acc=' + shlex.quote(shlex.quote(str(binary))), file=sys.stderr)
+    elif target in ('codex', 'claude-code'):
+        print(f'Review before running in {target}. / 请核对目标和作用范围，再决定是否执行下方命令。', file=sys.stderr)
+    elif target != 'hermes':
+        print(f'Add only acc to {target}, then verify acc_usage. / 请将下方 acc 条目添加到 {target}，保留已有配置，再验证 acc_usage。', file=sys.stderr)
     print(plan(target,binary))
 
 

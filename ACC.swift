@@ -4,7 +4,12 @@ import Foundation
     static let version = "2.0.0"
     static func main() async {
         let args = CommandLine.arguments.dropFirst()
-        let usage = "Agent Quota · acc [--mcp | --version | --help]"
+        let usage = """
+        Agent Quota · acc [zh | en | --mcp | --version | --help]
+        acc           Automatic language / 自动选择语言
+        acc zh|en     One CLI query in Chinese or English / 仅本次终端查询指定语言
+        acc --mcp     Start the stdio MCP server / 启动本地 MCP 服务
+        """
         if args.count > 1 { print(usage); exit(2) }
         switch args.first {
         case "--mcp": await serveMCP()
