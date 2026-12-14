@@ -8,8 +8,11 @@ import tempfile
 
 
 def quota(raw_args=""):
+    lang = (raw_args or "").strip().lower() or "zh"
+    if lang not in ("zh", "en"):
+        return "用法 / Usage: /acc [zh|en]"
     if sys.platform != "darwin":
-        return "ACC 需要 macOS 和 Swift 6。"
+        return "ACC requires macOS and Swift 6." if lang == "en" else "ACC 需要 macOS 和 Swift 6。"
     from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
     sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "ACC.swift"]
@@ -26,13 +29,15 @@ def quota(raw_args=""):
                 subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", *sources, "-o", target],
                                env=env, cwd=root, capture_output=True, check=True, timeout=90)
                 os.replace(target, binary)
-        return subprocess.run([binary], env=env, cwd=root, capture_output=True, text=True,
+        return subprocess.run([binary, lang], env=env, cwd=root, capture_output=True, text=True,
                               timeout=28, check=True).stdout.strip()
     except subprocess.TimeoutExpired:
-        return "ACC 超时，请稍后重试。"
+        return "ACC timed out. Try again later." if lang == "en" else "ACC 超时，请稍后重试。"
     except (OSError, subprocess.CalledProcessError):
-        return "ACC 无法编译或运行，请检查 macOS 和 Swift 6 工具链。"
+        return "Check macOS and the Swift 6 toolchain." if lang == "en" else "ACC 无法编译或运行，请检查 macOS 和 Swift 6 工具链。"
 
 
 def register(ctx):
-    ctx.register_command("acc", quota, description="Remaining quota · Codex / Claude Code / Antigravity")
+    ctx.register_command("acc", quota, description="剩余额度 / Remaining quota", args_hint="[zh|en]")
+    ctx.register_command("accen", lambda raw_args="": quota("en"), description="Remaining quota in English")
+    ctx.register_command("acczh", lambda raw_args="": quota("zh"), description="中文剩余额度")

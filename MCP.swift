@@ -16,20 +16,22 @@ extension ACC {
                 let version = params["protocolVersion"] as? String ?? ""
                 response["result"] = ["protocolVersion": versions.contains(version) ? version : versions[0],
                     "capabilities": ["tools": Object()],
-                    "serverInfo": ["name":"hermes-acc", "version":"1.3.0"]] as Object
+                    "serverInfo": ["name":"hermes-acc", "version":"1.4.0"]] as Object
             case "ping": response["result"] = Object()
             case "tools/list":
                 let tool: Object = ["name":"acc_usage", "description":"Remaining Codex, Claude Code and Antigravity quotas on this Mac.",
-                    "inputSchema": ["type":"object", "properties":Object(), "additionalProperties":false] as Object,
+                    "inputSchema": ["type":"object", "properties":["language":["type":"string", "enum":["zh","en"]] as Object], "additionalProperties":false] as Object,
                     "annotations": ["readOnlyHint":true, "destructiveHint":false, "openWorldHint":true]]
                 response["result"] = ["tools":[tool]]
             case "tools/call":
                 guard params["name"] as? String == "acc_usage",
-                      params["arguments"] == nil || (params["arguments"] as? Object)?.isEmpty == true else {
-                    response["error"] = ["code":-32602, "message":"Expected acc_usage without arguments"] as Object
+                      let args = (params["arguments"] ?? Object()) as? Object,
+                      args.keys.allSatisfy({ $0 == "language" }),
+                      let lang = (args["language"] ?? "zh") as? String, ["en","zh"].contains(lang) else {
+                    response["error"] = ["code":-32602, "message":"Expected acc_usage with optional language zh or en"] as Object
                     break
                 }
-                let text = await report()
+                let text = await report(english: lang == "en")
                 response["result"] = ["content":[["type":"text", "text":text]]]
             default: response["error"] = ["code":-32601, "message":"Method not found"] as Object
             }

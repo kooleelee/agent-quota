@@ -1,9 +1,34 @@
 import Foundation
 
-func render(_ w: QuotaWindow) -> String {
-    let label = ["5小时": "5h", "每周": "7d"][w.shortLabel] ?? w.shortLabel
-    let width = label.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
+// A single Unicode family for all bar cells. No Markdown or repeated ASCII spaces.
+private func gauge(_ percent: Int) -> String {
+    let levels = Array("⣀⣄⣤⣦⣶⣷⣿")
+    let units = percent == 0 ? 0 : percent == 100 ? 48 : min(47, max(1, (percent * 48 + 50) / 100))
+    return String((0..<8).map { levels[max(0, min(6, units - $0 * 6))] })
+}
+
+// Digits and unit letters share a monospaced Unicode alphabet in proportional chat views.
+private func clock(_ short: String) -> String? {
+    let parts = short.split(separator: " ")
+    guard let first = parts.first, let unit = first.last, "dhm".contains(unit),
+          let major = Int(first.dropLast()) else { return nil }
+    let minor = parts.count == 2 ? Int(parts[1].dropLast()) ?? 0 : 0
+    func pair(_ n: Int) -> String {
+        let digits = Array("𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿")
+        return String(String(format: "%02d", n).compactMap { $0.wholeNumberValue.map { digits[$0] } })
+    }
+    if unit == "d" { return pair(major) + "𝚍 " + pair(minor) + "𝚑" }
+    return pair(unit == "m" ? 0 : major) + "𝚑 " + pair(unit == "m" ? major : minor) + "𝚖"
+}
+
+func render(_ w: QuotaWindow, english: Bool = false) -> String {
+    let standard = ["5小时": "𝟻𝚑", "每周": "𝟽𝚍"][w.shortLabel]
+    let period = standard ?? (w.windowMinutes == 10080 ? "𝟽𝚍" : w.windowMinutes == 300 ? "𝟻𝚑" : w.shortLabel)
+    let prefix = standard == nil && period != w.shortLabel ? w.shortLabel + "\n" : ""
+    let short = QuotaFormatter.formatShortCountdown(for: w.resetState)
+    let lead = prefix + period + " " + gauge(w.remainingPercent) + " "
     let percent = "\(w.remainingPercent)%"
-    let gap = String(repeating: " ", count: max(2, 8 - width) + max(0, 4 - percent.count))
-    return label + gap + percent + "  " + QuotaFormatter.formatShortCountdown(for: w.resetState)
+    if let time = clock(short) { return lead + time + " " + percent }
+    let state = english ? (["--":"Unknown"][short] ?? short) : (["Full":"满额", "Now":"即将刷新", "--":"未知"][short] ?? short)
+    return lead + "— " + percent + " · " + state
 }

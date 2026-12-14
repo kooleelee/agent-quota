@@ -5,11 +5,12 @@ import Foundation
         if CommandLine.arguments.dropFirst().first == "--mcp" {
             await serveMCP()
         } else {
-            print(await report())
+            print(await report(english: CommandLine.arguments.dropFirst().first == "en"))
         }
     }
 
-    static func report() async -> String {
+    static func report(english: Bool) async -> String {
+        let failed = english ? "Query failed" : "查询失败"
         let providers: [any UsageProvider] = [CodexProvider(timeoutSeconds: 20),
             ClaudeCodeProvider(timeoutSeconds: 14), AntigravityProvider(timeoutSeconds: 22)]
         var rows = [ProviderID: String]()
@@ -21,10 +22,21 @@ import Foundation
                         let snap = try await provider.fetch()
                         let values = snap.groups.map { group in
                             let prefix = snap.groups.count > 1 ? group.shortTitle + "\n" : ""
-                            return prefix + group.windows.map(render).joined(separator: "\n")
+                            return prefix + group.windows.map { render($0, english: english) }.joined(separator: "\n")
                         }.joined(separator: "\n")
-                        return (id, values.isEmpty ? "暂无额度数据" : values)
+                        return (id, values.isEmpty ? (english ? "No quota data" : "暂无额度数据") : values)
                     } catch let e as ProviderError {
+                        if english {
+                            switch e.kind {
+                            case .cliNotFound: return (id, "Not found: \(id.cliName)")
+                            case .authRequired: return (id, "Sign in: \(id.loginHint)")
+                            case .timeout: return (id, "Timed out")
+                            case .paused: return (id, "Model call detected. Check your Claude CLI version.")
+                            case .networkFailure: return (id, "Network unavailable")
+                            case .invalidResponse: return (id, "Unexpected CLI response")
+                            default: return (id, failed)
+                            }
+                        }
                         switch e.kind {
                         case .cliNotFound: return (id, "未找到 \(id.cliName)")
                         case .authRequired: return (id, "请运行 \(id.loginHint) 登录")
@@ -32,17 +44,16 @@ import Foundation
                         case .paused: return (id, "检测到模型调用，请先检查 Claude CLI 版本")
                         default: return (id, e.userMessage)
                         }
-                    } catch { return (id, "查询失败") }
+                    } catch { return (id, failed) }
                 }
             }
             for await (id, value) in group { rows[id] = value }
         }
-        var lines = ["```", "剩余额度 · 距重置"]
+        var lines = [english ? "Resets in · Remaining" : "距重置 · 剩余额度"]
         for provider in providers {
             let id = provider.id
-            lines.append("\n" + (id == .antigravity ? "Antigravity (Gemini)" : id.displayName) + "\n" + (rows[id] ?? "查询失败"))
+            lines.append("\n" + (id == .antigravity ? "Antigravity (Gemini)" : id.displayName) + "\n" + (rows[id] ?? failed))
         }
-        lines.append("```")
         return lines.joined(separator: "\n")
     }
 }

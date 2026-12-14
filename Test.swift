@@ -1,16 +1,31 @@
-import Foundation
+import AppKit
+import CoreText
 @main struct Test {
  static func main() {
-    func window(_ state: QuotaResetState, _ amount: Double, _ label: String = "5小时", _ minutes: Int = 300) -> QuotaWindow {
-        QuotaWindow(id:"x",label:label,shortLabel:label,remainingFraction:amount,resetState:state,windowMinutes:minutes)
-    }
     let now = Date()
-    guard render(window(.scheduled(now.addingTimeInterval(9270)),1)) == "5h      100%  2h 34m",
-          render(window(.scheduled(now.addingTimeInterval(183630)),0.07,"每周",10080)) == "7d        7%  2d 3h",
-          render(window(.scheduled(now.addingTimeInterval(35)),0.2,"Sonnet",10080)) == "Sonnet   20%  1m",
-          render(window(.unknown,0.73)).hasSuffix("73%  --"),
-          render(window(.untouched,1)).hasSuffix("100%  Full"),
-          render(window(.scheduled(now.addingTimeInterval(-30)),0.2)).hasSuffix("20%  Now") else { print("FAIL: compact columns"); exit(1) }
-    print("OK: aligned 5h/7d/Sonnet, unknown, full, expired")
+    func window(_ n: Int, _ weekly: Bool, _ state: QuotaResetState? = nil) -> QuotaWindow {
+        QuotaWindow(id:"x",label:"x",shortLabel:weekly ? "每周" : "5小时", remainingFraction:Double(n)/100,
+                    resetState:state ?? .scheduled(now.addingTimeInterval(weekly ? 183630 : 9270)),windowMinutes:weekly ? 10080 : 300)
+    }
+    let rows = (0...100).flatMap { n in [render(window(n,false)),render(window(n,true))] }
+    for font in [NSFont.systemFont(ofSize:16),NSFont(name:"Helvetica Neue",size:16)!,NSFont(name:"Arial",size:16)!,NSFont(name:"PingFang SC",size:16)!,NSFont(name:"Menlo",size:16)!] {
+        var positions = [[CGFloat](),[CGFloat](),[CGFloat]()]
+        for row in rows {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string:row,attributes:[.font:font]))
+            for (i,marker) in ["⣿⣀⣤⣶⣷⣄⣦⣧","𝟶","0123456789"].enumerated() {
+                let offset = (row as NSString).rangeOfCharacter(from:CharacterSet(charactersIn:marker)).location
+                if offset == NSNotFound { print("FAIL: missing new columns"); exit(1) }
+                positions[i].append(CTLineGetOffsetForStringIndex(line,offset,nil))
+            }
+        }
+        let delta = positions.map { $0.max()! - $0.min()! }
+        print(font.fontName,delta)
+        if delta.contains(where:{$0 > 0.1}) { print("FAIL: column drift");exit(1) }
+    }
+    precondition(rows.first!.hasSuffix("𝟶𝟸𝚑 𝟹𝟺𝚖 0%") && rows.last!.hasSuffix("𝟶𝟸𝚍 𝟶𝟹𝚑 100%"))
+    precondition(render(window(100,false,.untouched)).hasSuffix("100% · 满额"))
+    precondition(render(window(100,false,.untouched),english:true).hasSuffix("100% · Full"))
+    precondition(render(window(30,false,.unknown),english:true).hasSuffix("30% · Unknown"))
+    precondition(render(window(0,false,.scheduled(now.addingTimeInterval(35)))).hasSuffix("𝟶𝟶𝚑 𝟶𝟷𝚖 0%"))
  }
 }

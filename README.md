@@ -1,5 +1,9 @@
 # Hermes ACC · macOS
 
+**简体中文** · [English](README.en.md)
+
+`/acc` 或 `/acczh` 中文 · `/accen` English。插件版也可以发 `/acc en`、`/acc zh`，快捷命令版请用独立命令。
+
 在 Hermes 单独发送 `/acc`，并行查看 Codex、Claude Code、Antigravity（Gemini）的剩余额度和倒计时。只在查询时运行。也提供给 OpenMausBot 等本地 Agent 使用的标准 MCP 工具。
 
 ## 直接发给 Hermes 安装
@@ -15,22 +19,22 @@
 ## 显示示例
 
 ```text
-剩余额度 · 距重置
+距重置 · 剩余额度
 
 Codex
-5h       92%  4h 43m
-7d       62%  6d 7h
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣀⣀ 𝟶𝟺𝚑 𝟸𝟼𝚖 76%
+𝟽𝚍 ⣿⣿⣿⣿⣶⣀⣀⣀ 𝟶𝟼𝚍 𝟶𝟽𝚑 59%
 
 Claude Code
-5h      100%  2h 16m
-7d       83%  2d 11h
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣿ 𝟶𝟷𝚑 𝟻𝟿𝚖 100%
+𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟶𝟸𝚍 𝟷𝟶𝚑 83%
 
 Antigravity (Gemini)
-5h       96%  2h 25m
-7d       74%  5d 8h
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣶ 𝟶𝟸𝚑 𝟶𝟾𝚖 96%
+𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣀⣀ 𝟶𝟻𝚍 𝟶𝟽𝚑 74%
 ```
 
-左列为周期（5 小时 / 7 天），中列为剩余百分比，右列为倒计时。`Full` 表示满额且没有时间，`--` 表示未知，`Now` 表示即将刷新。等宽显示效果最佳。
+从左到右：周期（5 小时 / 7 天）、剩余条、倒计时、剩余百分比。`04h 26m` 表示还有 4 小时 26 分钟。没有有效时间时以 `—` 和状态说明代替。布局不依赖 Markdown 代码围栏或连续空格；需设备字体支持数学等宽字符及盲文点阵。
 
 ## OpenMausBot、Claude Desktop 及其他支持本地 stdio MCP 的 Agent
 
@@ -44,9 +48,9 @@ bash install.command --mcp
 
 1. 安装脚本编译并放置 `~/.local/share/hermes-acc/acc`，输出含绝对路径的 `mcpServers` JSON，不改动客户端配置。
 2. [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md)：在 **Plugins → MCP servers → Add server** 粘贴输出的 JSON，确认连接后在新任务中发送「调用 acc_usage，原样显示结果」。其他客户端将 `acc` 合并到现有 `mcpServers`，不要覆盖其他服务。
-3. 如果已有本地 Hermes 快捷命令版 v1.3.0，可直接用其可执行文件的绝对路径和参数 `--mcp`。升级独立版用 `git pull --ff-only` 后重跑安装脚本并重连。
+3. 如果已有本地 Hermes 快捷命令版 v1.4.0，可直接用其可执行文件的绝对路径和参数 `--mcp`。升级独立版用 `git pull --ff-only` 后重跑安装脚本并重连。
 
-MCP 只提供无参数的 `acc_usage`，不开放网络端口，不自动注册 `/acc`。工具跑在启动它的主机上，云端或隔离虚拟机不能直接读取 Mac 上的额度；不要向共享工作区开放。Agent 选择工具、读取结果或生成回复可能消耗模型 Token。要完全避开 Agent 推理，可直接在终端执行 `~/.local/share/hermes-acc/acc`。
+MCP 只提供 `acc_usage`（可选参数 `language`：`zh` 默认或 `en`），不开放网络端口，不自动注册 `/acc`。工具跑在启动它的主机上，云端或隔离虚拟机不能直接读取 Mac 上的额度；不要向共享工作区开放。Agent 选择工具、读取结果或生成回复可能消耗模型 Token。要完全避开 Agent 推理，可直接在终端执行 `~/.local/share/hermes-acc/acc`。
 
 ## Hermes 终端安装（推荐插件版）
 
@@ -72,4 +76,4 @@ hermes plugins install kooleelee/hermes-acc --enable
 复用 MIT 授权 ACC 用量监测的 Swift 查询核心。Hermes 通过插件命令或本地 exec 直接展示，正常不发模型请求。Codex 读取 app-server 的 account/rateLimits/read；Antigravity 运行 agy usage --json；Claude Code 隔离运行本地 /usage 和 auth status，不保存对话。CLI 自行访问官方服务；本工具不读取密钥，不上传到第三方。Claude 断网或限流可能返回一小时内快照，低于 1% 的使用可能显示 100% 剩余。若未来 Claude 改为模型回答，单次调用可能产生费用，检测到模型调用警告后请勿重复查询。本工具每次独立启动，不跨次保存暂停状态。
 
 ## 本地快捷命令卸载或升级
-确认是本工具后执行 `hermes config unset quick_commands.acc`，再删除当前 Hermes 配置目录下的 `bin/hermes-acc`。升级时重新安装。请勿分享 Hermes 配置或登录文件。
+确认是本工具后执行 `hermes config unset quick_commands.acc`，并对已注册的 `accen`、`acczh` 分别执行同样操作，再删除当前 Hermes 配置目录下的 `bin/hermes-acc`。升级时重新安装。请勿分享 Hermes 配置或登录文件。
