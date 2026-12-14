@@ -1,0 +1,6 @@
+name: hermes-acc
+version: 1.2.0
+description: Local Codex, Claude Code and Antigravity quota via /acc on macOS
+author: koolee
+provides:
+  commands: [acc]
