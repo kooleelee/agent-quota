@@ -7,7 +7,8 @@ async def check():
     server = StdioServerParameters(command=os.environ['ACC_SERVER'], args=['--mcp'])
     async with stdio_client(server) as (read, write):
         async with ClientSession(read, write) as client:
-            await client.initialize()
+            init = (await client.initialize()).model_dump(by_alias=True)
+            assert init['serverInfo']['name'] == 'agent-quota' and init['serverInfo']['version'] == '2.0.0'
             await client.send_ping()
             tools = (await client.list_tools()).tools
             assert [t.name for t in tools] == ['acc_usage']

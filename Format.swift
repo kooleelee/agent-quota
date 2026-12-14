@@ -1,5 +1,19 @@
 import Foundation
 
+// Only the host's preferences are available; no chat history or remote detection.
+func useEnglish(_ preference: String?, _ env: [String:String] = ProcessInfo.processInfo.environment,
+                _ preferred: [String] = Locale.preferredLanguages) -> Bool {
+    let choices = [preference, env["LC_ALL"], env["LC_MESSAGES"], env["LANGUAGE"], env["LANG"], preferred.first]
+    for choice in choices {
+        guard let raw = choice?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let code = raw.components(separatedBy: CharacterSet(charactersIn: "_-.@:")).first,
+              (2...3).contains(code.count), code.allSatisfy({ $0.isASCII && $0.isLetter }),
+              code != "und" else { continue }
+        return !["zh", "zho", "cmn", "yue"].contains(code)
+    }
+    return true
+}
+
 // A single Unicode family for all bar cells. No Markdown or repeated ASCII spaces.
 private func gauge(_ percent: Int) -> String {
     let levels = Array("⣀⣄⣤⣦⣶⣷⣿")

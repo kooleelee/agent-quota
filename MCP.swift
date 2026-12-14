@@ -1,6 +1,6 @@
 import Foundation
 
-// Newline-delimited stdio MCP. Only one fixed, argument-free tool; no listener or shell.
+// Newline-delimited stdio MCP. Only one fixed, read-only tool; no listener or shell.
 extension ACC {
     @MainActor static func serveMCP() async {
         typealias Object = [String: Any]
@@ -16,7 +16,7 @@ extension ACC {
                 let version = params["protocolVersion"] as? String ?? ""
                 response["result"] = ["protocolVersion": versions.contains(version) ? version : versions[0],
                     "capabilities": ["tools": Object()],
-                    "serverInfo": ["name":"hermes-acc", "version":"1.4.0"]] as Object
+                    "serverInfo": ["name":"agent-quota", "version":ACC.version]] as Object
             case "ping": response["result"] = Object()
             case "tools/list":
                 let tool: Object = ["name":"acc_usage", "description":"Remaining Codex, Claude Code and Antigravity quotas on this Mac.",
@@ -27,11 +27,11 @@ extension ACC {
                 guard params["name"] as? String == "acc_usage",
                       let args = (params["arguments"] ?? Object()) as? Object,
                       args.keys.allSatisfy({ $0 == "language" }),
-                      let lang = (args["language"] ?? "zh") as? String, ["en","zh"].contains(lang) else {
+                      args["language"] == nil || ["en","zh"].contains(args["language"] as? String ?? "") else {
                     response["error"] = ["code":-32602, "message":"Expected acc_usage with optional language zh or en"] as Object
                     break
                 }
-                let text = await report(english: lang == "en")
+                let text = await report(english: useEnglish(args["language"] as? String))
                 response["result"] = ["content":[["type":"text", "text":text]]]
             default: response["error"] = ["code":-32601, "message":"Method not found"] as Object
             }

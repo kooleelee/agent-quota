@@ -2,6 +2,14 @@ import AppKit
 import CoreText
 @main struct Test {
  static func main() {
+    precondition(!useEnglish("zh-Hans", ["LANG":"en_US.UTF-8"], ["en"]))
+    precondition(useEnglish("en", ["LANG":"zh_CN"], ["zh"]))
+    precondition(!useEnglish(nil, ["LC_MESSAGES":"zh_TW.UTF-8", "LANG":"en"], []))
+    precondition(useEnglish(nil, ["LC_ALL":"en_US", "LC_MESSAGES":"zh_CN"], []))
+    precondition(!useEnglish("auto", ["LANG":"C.UTF-8"], ["zh-Hans-CN"]))
+    precondition(useEnglish(nil, [:], []))
+    precondition(useEnglish(nil, [:], ["fr-FR", "zh"]))
+    print("OK: preference, environment, macOS and English fallback")
     let now = Date()
     func window(_ n: Int, _ weekly: Bool, _ state: QuotaResetState? = nil) -> QuotaWindow {
         QuotaWindow(id:"x",label:"x",shortLabel:weekly ? "每周" : "5小时", remainingFraction:Double(n)/100,

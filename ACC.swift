@@ -1,11 +1,18 @@
 import Foundation
 
 @main struct ACC {
+    static let version = "2.0.0"
     static func main() async {
-        if CommandLine.arguments.dropFirst().first == "--mcp" {
-            await serveMCP()
-        } else {
-            print(await report(english: CommandLine.arguments.dropFirst().first == "en"))
+        let args = CommandLine.arguments.dropFirst()
+        let usage = "Agent Quota · acc [--mcp | --version | --help]"
+        if args.count > 1 { print(usage); exit(2) }
+        switch args.first {
+        case "--mcp": await serveMCP()
+        case "--version": print("Agent Quota \(version)")
+        case "--help", "-h": print(usage)
+        default:
+            if args.first?.hasPrefix("-") == true { print(usage); exit(2) }
+            print(await report(english: useEnglish(args.first)))
         }
     }
 

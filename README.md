@@ -1,79 +1,93 @@
-# Hermes ACC · macOS
+# Agent Quota
 
-**简体中文** · [English](README.en.md)
+**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md)
 
-`/acc` 或 `/acczh` 中文 · `/accen` English。插件版也可以发 `/acc en`、`/acc zh`，快捷命令版请用独立命令。
+在 Mac 上一次查看 **Codex、Claude Code、Antigravity（Gemini）** 的剩余额度和重置倒计时。可以在终端独立运行，也可以接入本地 MCP 客户端或使用 Hermes 原生命令。**使用 OpenMausBot 不需要 Hermes。**
 
-在 Hermes 单独发送 `/acc`，并行查看 Codex、Claude Code、Antigravity（Gemini）的剩余额度和倒计时。只在查询时运行。也提供给 OpenMausBot 等本地 Agent 使用的标准 MCP 工具。
-
-## 直接发给 Hermes 安装
-
-复制下面这一行到聊天框，无需手动下载文件：
+## 发给你的 Agent
 
 ```text
-请安装并启用 https://github.com/kooleelee/hermes-acc ，验证 /acc。如果有运行中的消息网关，请提示我何时安全重启，不要强制中断任务。
+请只在你当前所在的应用中接入 https://github.com/kooleelee/agent-quota 。先确认目标并遵守 AGENTS.md，不确定就先问我。遇到已有配置请停下，不得修改其他应用、卸载旧版或重启网关。完成后在目标应用内验证。
 ```
 
-只发 `https://github.com/kooleelee/hermes-acc` 也可以让支持读取 GitHub 的 Agent 查看项目，但网址本身不是安装授权。如果它询问用途，回复「安装并启用」。请在信任源码后确认安装。若已安装旧版插件，请用 `hermes plugins update hermes-acc`，不要同时安装快捷命令版。
+**专给 OpenMausBot**：
 
-## 显示示例
+```text
+仅为 OpenMausBot 接入 https://github.com/kooleelee/agent-quota 的本地 MCP。目标为 openmausbot，先预览，再检查本应用中是否已有 acc。有则只验证，不要覆盖。不要操作 Hermes。若不能在当前应用添加服务器，请给我 JSON。验证工具是 acc_usage。
+```
+
+只发送网址不表示授权。**目标是你正在使用的客户端，不是你想查额度的服务。** 例如从 Cursor 查 Codex 额度，应选 `cursor`。安装器不会扫描其他客户端、复制凭证、自动编辑客户端配置或启动网关。应用本身的安装器与第三方 Agent 仍有自己的权限，请核对确认提示。
+
+## 选择一个目标
+
+要求 macOS 14+、Swift 6（可用 `xcode-select --install` 安装工具链）、对应服务的官方 CLI 已登录：`codex`、`claude`、`agy`。无需运行原 ACC 桌面应用。
+
+| 使用位置 | `--target` | 如何接入 |
+|---|---|---|
+| OpenMausBot | `openmausbot` | 复制 JSON 至 Plugins → MCP servers → Add server |
+| Claude Desktop | `claude-desktop` | 将 `acc` 合并到 `mcpServers` |
+| Cursor | `cursor` | 将 `acc` 合并到 MCP 配置的 `mcpServers` |
+| VS Code | `vscode` | 将 `acc` 合并到 `mcp.json` 的 `servers` |
+| Codex CLI | `codex` | 输出 `codex mcp add` 命令，确认后自行执行 |
+| Claude Code | `claude-code` | 输出 `claude mcp add` 命令，确认后自行执行 |
+| 其他本地 stdio 客户端 | `mcp` | 标准 MCP JSON，按客户端要求添加 |
+| 终端 | `cli` | 输出可直接执行的本机路径 |
+| Hermes | `hermes` | 只显示原生插件安装提示，不做任何更改 |
+
+### MCP 与终端
+
+以 [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 为例，其他客户端请替换目标名。先确认当前客户端没有同名服务器：
+
+```bash
+git clone https://github.com/kooleelee/agent-quota.git
+cd agent-quota
+bash install.command --target openmausbot --dry-run
+bash install.command --target openmausbot
+```
+
+1. 预览不写入文件。正式执行只编译到 `~/.local/share/agent-quota/<目标>/2.0.0/acc`。不指定目标、指定多个目标、使用旧参数 `--mcp`、同一路径已有文件时均停止。编译可能需要约一分钟。
+2. **生成配置不等于接入成功。** 仅在指定应用内添加输出的 `acc` 条目；不要覆盖整个配置。若需要手填，命令是输出中的绝对路径，参数为 `--mcp`（这是可执行程序的参数，不是安装参数）。
+3. 确认工具列表出现 `acc_usage`，然后发「调用 acc_usage，原样显示结果」。MCP 不会注册 `/acc`。可选参数 `language` 接受 `zh` 或 `en`。终端版直接运行输出的命令，`--version` 可离线检查版本。
+
+### 仅限 Hermes
+
+只在目标确实是 Hermes，且当前配置没有旧插件或 `/acc` 快捷命令时执行：
+
+```bash
+hermes plugins install kooleelee/agent-quota --enable
+```
+
+重新打开 Hermes，发送 **`/acc`**。首次调用编译并缓存程序。插件检测到同名快捷命令或旧 `hermes-acc` 插件目录时跳过注册，不自动迁移。WhatsApp、Telegram 等需要在运行网关的 Mac 和对应配置中安装。若网关尚未识别命令，由管理员自行选择空闲时段重启；不要强制打断会话。
+
+## 输出
 
 ```text
 距重置 · 剩余额度
 
 Codex
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣀⣀ 𝟶𝟺𝚑 𝟸𝟼𝚖 76%
-𝟽𝚍 ⣿⣿⣿⣿⣶⣀⣀⣀ 𝟶𝟼𝚍 𝟶𝟽𝚑 59%
+𝟻𝚑 ⣿⣿⣄⣀⣀⣀⣀⣀ 𝟶𝟹𝚑 𝟺𝟾𝚖 27%
+𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀ 𝟶𝟼𝚍 𝟶𝟼𝚑 52%
 
 Claude Code
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣿ 𝟶𝟷𝚑 𝟻𝟿𝚖 100%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣷ 𝟶𝟷𝚑 𝟸𝟸𝚖 99%
 𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟶𝟸𝚍 𝟷𝟶𝚑 83%
 
 Antigravity (Gemini)
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣶ 𝟶𝟸𝚑 𝟶𝟾𝚖 96%
-𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣀⣀ 𝟶𝟻𝚍 𝟶𝟽𝚑 74%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀ 𝟶𝟷𝚑 𝟹𝟶𝚖 82%
+𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀ 𝟶𝟻𝚍 𝟶𝟽𝚑 70%
 ```
 
-从左到右：周期（5 小时 / 7 天）、剩余条、倒计时、剩余百分比。`04h 26m` 表示还有 4 小时 26 分钟。没有有效时间时以 `—` 和状态说明代替。布局不依赖 Markdown 代码围栏或连续空格；需设备字体支持数学等宽字符及盲文点阵。
+周期 → 剩余条 → 距离重置 → 剩余百分比。没有可靠时间时显示状态而不是猜测。自动选择语言：Hermes 界面设置优先，其次是进程语言环境与 macOS 首选语言；非中文或无法识别时默认英文。网关读取运行主机的环境，不读取手机语言。字体需支持数学等宽字符和盲文点阵。
 
-## OpenMausBot、Claude Desktop 及其他支持本地 stdio MCP 的 Agent
+## 旧版、更新与移除
 
-在已登录各家 CLI 的 Mac 上运行（macOS 14+、Swift 6，无需 Hermes）：
+本项目原名 `hermes-acc`，保留 `/acc` 和 `acc_usage`。**已有安装正常就不需要迁移。** 不要为安装到另一客户端而清理旧版。旧版独立 MCP 可能由多个客户端共用。迁移前要确认所有者、路径和用户意愿，勿将新旧版同时注册到同一客户端。
 
-```bash
-git clone https://github.com/kooleelee/hermes-acc.git
-cd hermes-acc
-bash install.command --mcp
-```
+- MCP / CLI：新版本在不同目录编译。核对新路径后只切换选定客户端，保留旧版以便回退。移除时先断开对应条目，确认无人再使用后才删除该目标的版本目录。
+- Hermes 2.x：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
 
-1. 安装脚本编译并放置 `~/.local/share/hermes-acc/acc`，输出含绝对路径的 `mcpServers` JSON，不改动客户端配置。
-2. [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md)：在 **Plugins → MCP servers → Add server** 粘贴输出的 JSON，确认连接后在新任务中发送「调用 acc_usage，原样显示结果」。其他客户端将 `acc` 合并到现有 `mcpServers`，不要覆盖其他服务。
-3. 如果已有本地 Hermes 快捷命令版 v1.4.0，可直接用其可执行文件的绝对路径和参数 `--mcp`。升级独立版用 `git pull --ff-only` 后重跑安装脚本并重连。
+## 隐私、成本与限制
 
-MCP 只提供 `acc_usage`（可选参数 `language`：`zh` 默认或 `en`），不开放网络端口，不自动注册 `/acc`。工具跑在启动它的主机上，云端或隔离虚拟机不能直接读取 Mac 上的额度；不要向共享工作区开放。Agent 选择工具、读取结果或生成回复可能消耗模型 Token。要完全避开 Agent 推理，可直接在终端执行 `~/.local/share/hermes-acc/acc`。
+基于 MIT 授权的 [ACC 用量监测](https://github.com/kooleelee/acc-usage-monitor)。按需并行查询，不轮询。Codex 使用 `account/rateLimits/read`；Claude Code 隔离运行 `/usage` 与 `auth status`；Antigravity 使用 `agy usage --json`。工具不直接读取登录凭证，各 CLI 自行连接官方服务。Claude 可能返回一小时内缓存、舍入小于 1% 的使用量；如未来 CLI 将 `/usage` 发给模型，单次查询可能计费，收到提示后勿重试。
 
-## Hermes 终端安装（推荐插件版）
-
-需要 macOS 14+、Swift 6 和已登录的官方 CLI。没有 Swift 时可先运行 `xcode-select --install`。在终端执行：
-
-```bash
-hermes plugins install kooleelee/hermes-acc --enable
-```
-
-重开 Hermes，单独发送 `/acc`。首次 `/acc` 自动编译并在当前配置的 cache/hermes-acc 下缓存可执行文件。需要 Swift 6 和本机已登录的官方 CLI。卸载用 `hermes plugins remove hermes-acc`。与下面的快捷命令方式二选一，勿重复注册。WhatsApp 等渠道需配置本机网关并允许执行该命令。
-
-## 本地快捷命令安装
-1. 需要 macOS 14+、Swift 6 工具链（没有则在终端运行 `xcode-select --install`）、支持 quick_commands 的 Hermes。分别安装并登录官方 `codex`、`claude`、`agy`。不需要 ACC 桌面应用。
-2. 解压后在该目录打开终端，运行 `bash install.command`。也可把解压后的文件夹拖到终端中 `cd ` 后面，回车再执行。安装器本地编译，写入当前 `${HERMES_HOME:-$HOME/.hermes}/bin/hermes-acc`，用 `hermes config set` 注册快捷命令，不覆盖同名项。默认使用本机默认配置；其他配置请先确认 `hermes config path` 与 HERMES_HOME 对应。
-3. 若输入 `/acc` 没有出现用户命令，完全退出并重开 Hermes。只在自己信任的本地配置使用；共享网关的有权限用户也可能查看额度。远程后端查询的是后端机器。
-
-## WhatsApp：首次安装、启用或插件升级后
-1. 在运行 WhatsApp 网关的 Mac 上安装，使用网关对应的 Hermes profile。远程网关不能查询另一台电脑的额度。无需复制登录文件或授权配置。
-2. 先在本地发送 `/acc`。若网关已运行，等任务结束，由管理员在 WhatsApp 发送 `/restart`，重连后发送 `/acc`。若无法使用 `/restart`，在相同配置下运行 `hermes gateway restart --detach`，再用 `hermes gateway status` 确认。不要强制中断活动任务。未运行的网关正常启动即可。
-3. 仍提示 Unknown command 时，检查同一配置下 `hermes plugins list` 中 hermes-acc 已启用；快捷命令版则用 `hermes config get quick_commands.acc`。权限不足时请管理员检查命令策略，不要开放所有命令。
-
-## 数据和成本
-复用 MIT 授权 ACC 用量监测的 Swift 查询核心。Hermes 通过插件命令或本地 exec 直接展示，正常不发模型请求。Codex 读取 app-server 的 account/rateLimits/read；Antigravity 运行 agy usage --json；Claude Code 隔离运行本地 /usage 和 auth status，不保存对话。CLI 自行访问官方服务；本工具不读取密钥，不上传到第三方。Claude 断网或限流可能返回一小时内快照，低于 1% 的使用可能显示 100% 剩余。若未来 Claude 改为模型回答，单次调用可能产生费用，检测到模型调用警告后请勿重复查询。本工具每次独立启动，不跨次保存暂停状态。
-
-## 本地快捷命令卸载或升级
-确认是本工具后执行 `hermes config unset quick_commands.acc`，并对已注册的 `accen`、`acczh` 分别执行同样操作，再删除当前 Hermes 配置目录下的 `bin/hermes-acc`。升级时重新安装。请勿分享 Hermes 配置或登录文件。
+终端与 Hermes 原生命令无需模型生成回复；MCP 客户端选择工具、处理结果可能消耗 Token。只启用本机可信客户端，MCP 使用 stdio，不监听端口。远程主机或沙箱可能无法访问 Mac 的 CLI；共享工作区成员可能看到用量。支持标准协议和配置格式，不代表已在每个客户端内逐一实测。
