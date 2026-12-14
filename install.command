@@ -3,6 +3,16 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/Hermes Agent.app/Contents/Resources/agent-payload/bin"
+if [[ "${1:-}" == --mcp ]]; then
+  dir="$HOME/.local/share/hermes-acc"
+  mkdir -p "$dir"
+  stage=$(mktemp -d "$dir/.build.XXXXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  xcrun swiftc -swift-version 6 Core/*.swift Format.swift MCP.swift ACC.swift -o "$stage/acc"
+  mv -f "$stage/acc" "$dir/acc"
+  /usr/bin/python3 -c 'import json,sys;print(json.dumps({"mcpServers":{"acc":{"command":sys.argv[1],"args":["--mcp"]}}},ensure_ascii=False))' "$dir/acc"
+  exit 0
+fi
 command -v hermes >/dev/null || { echo '请先安装 Hermes'; exit 1; }
 root="${HERMES_HOME:-$HOME/.hermes}"
 [[ "$root" == /* ]] || exit 1
@@ -13,7 +23,7 @@ fi
 mkdir -p "$root/bin"
 stage=$(mktemp -d "$root/bin/.acc.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-xcrun swiftc -swift-version 6 Core/*.swift Format.swift ACC.swift -o "$stage/hermes-acc"
+xcrun swiftc -swift-version 6 Core/*.swift Format.swift MCP.swift ACC.swift -o "$stage/hermes-acc"
 entry=$(/usr/bin/python3 -c 'import json,shlex,sys;print(json.dumps(dict(type="exec",command=shlex.quote(sys.argv[1]),description="Codex / Claude Code / Antigravity 剩余额度"),ensure_ascii=False))' "$bin")
 ln "$stage/hermes-acc" "$bin"
 if ! hermes config set quick_commands.acc "$entry"; then

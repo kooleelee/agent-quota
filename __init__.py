@@ -12,7 +12,7 @@ def quota(raw_args=""):
         return "ACC 需要 macOS 和 Swift 6。"
     from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
-    sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "ACC.swift"]
+    sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "ACC.swift"]
     try:
         allowed = {"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed}

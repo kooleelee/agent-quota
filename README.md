@@ -1,8 +1,54 @@
 # Hermes ACC · macOS
 
-在 Hermes 本地聊天框单独发送 `/acc`。返回 Codex、Claude Code、Antigravity（Gemini）的**剩余**百分比，每个周期单独一行，使用 ACC 原版中文相对倒计时；满额且未提供时间时显示「满额」。各家独立查询，互不阻塞。只在执行时查询，不自动轮询。
+在 Hermes 单独发送 `/acc`，并行查看 Codex、Claude Code、Antigravity（Gemini）的剩余额度和倒计时。只在查询时运行。也提供给 OpenMausBot 等本地 Agent 使用的标准 MCP 工具。
 
-## 插件安装（推荐）
+## 直接发给 Hermes 安装
+
+复制下面这一行到聊天框，无需手动下载文件：
+
+```text
+请安装并启用 https://github.com/kooleelee/hermes-acc ，验证 /acc。如果有运行中的消息网关，请提示我何时安全重启，不要强制中断任务。
+```
+
+只发 `https://github.com/kooleelee/hermes-acc` 也可以让支持读取 GitHub 的 Agent 查看项目，但网址本身不是安装授权。如果它询问用途，回复「安装并启用」。请在信任源码后确认安装。若已安装旧版插件，请用 `hermes plugins update hermes-acc`，不要同时安装快捷命令版。
+
+## 显示示例
+
+```text
+剩余额度 · 距重置
+
+Codex
+5h       92%  4h 43m
+7d       62%  6d 7h
+
+Claude Code
+5h      100%  2h 16m
+7d       83%  2d 11h
+
+Antigravity (Gemini)
+5h       96%  2h 25m
+7d       74%  5d 8h
+```
+
+左列为周期（5 小时 / 7 天），中列为剩余百分比，右列为倒计时。`Full` 表示满额且没有时间，`--` 表示未知，`Now` 表示即将刷新。等宽显示效果最佳。
+
+## OpenMausBot、Claude Desktop 及其他支持本地 stdio MCP 的 Agent
+
+在已登录各家 CLI 的 Mac 上运行（macOS 14+、Swift 6，无需 Hermes）：
+
+```bash
+git clone https://github.com/kooleelee/hermes-acc.git
+cd hermes-acc
+bash install.command --mcp
+```
+
+1. 安装脚本编译并放置 `~/.local/share/hermes-acc/acc`，输出含绝对路径的 `mcpServers` JSON，不改动客户端配置。
+2. [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md)：在 **Plugins → MCP servers → Add server** 粘贴输出的 JSON，确认连接后在新任务中发送「调用 acc_usage，原样显示结果」。其他客户端将 `acc` 合并到现有 `mcpServers`，不要覆盖其他服务。
+3. 如果已有本地 Hermes 快捷命令版 v1.3.0，可直接用其可执行文件的绝对路径和参数 `--mcp`。升级独立版用 `git pull --ff-only` 后重跑安装脚本并重连。
+
+MCP 只提供无参数的 `acc_usage`，不开放网络端口，不自动注册 `/acc`。工具跑在启动它的主机上，云端或隔离虚拟机不能直接读取 Mac 上的额度；不要向共享工作区开放。Agent 选择工具、读取结果或生成回复可能消耗模型 Token。要完全避开 Agent 推理，可直接在终端执行 `~/.local/share/hermes-acc/acc`。
+
+## Hermes 终端安装（推荐插件版）
 
 需要 macOS 14+、Swift 6 和已登录的官方 CLI。没有 Swift 时可先运行 `xcode-select --install`。在终端执行：
 

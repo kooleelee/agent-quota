@@ -2,6 +2,14 @@ import Foundation
 
 @main struct ACC {
     static func main() async {
+        if CommandLine.arguments.dropFirst().first == "--mcp" {
+            await serveMCP()
+        } else {
+            print(await report())
+        }
+    }
+
+    static func report() async -> String {
         let providers: [any UsageProvider] = [CodexProvider(timeoutSeconds: 20),
             ClaudeCodeProvider(timeoutSeconds: 14), AntigravityProvider(timeoutSeconds: 22)]
         var rows = [ProviderID: String]()
@@ -12,7 +20,7 @@ import Foundation
                     do {
                         let snap = try await provider.fetch()
                         let values = snap.groups.map { group in
-                            let prefix = snap.groups.count > 1 ? group.shortTitle + " " : ""
+                            let prefix = snap.groups.count > 1 ? group.shortTitle + "\n" : ""
                             return prefix + group.windows.map(render).joined(separator: "\n")
                         }.joined(separator: "\n")
                         return (id, values.isEmpty ? "暂无额度数据" : values)
@@ -29,10 +37,12 @@ import Foundation
             }
             for await (id, value) in group { rows[id] = value }
         }
-        print("剩余额度")
+        var lines = ["```", "剩余额度 · 距重置"]
         for provider in providers {
             let id = provider.id
-            print("\n" + (id == .antigravity ? "Antigravity (Gemini)" : id.displayName) + "\n" + (rows[id] ?? "查询失败"))
+            lines.append("\n" + (id == .antigravity ? "Antigravity (Gemini)" : id.displayName) + "\n" + (rows[id] ?? "查询失败"))
         }
+        lines.append("```")
+        return lines.joined(separator: "\n")
     }
 }
