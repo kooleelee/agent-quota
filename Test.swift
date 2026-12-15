@@ -1,7 +1,35 @@
 import AppKit
 import CoreText
 @main struct Test {
+ static func claudeUsage() {
+    let iso = ISO8601DateFormatter()
+    let now = iso.date(from: "2026-12-14T19:08:00-08:00")!
+    let midnight = iso.date(from: "2026-12-15T00:00:00-08:00")!
+    let weekly = iso.date(from: "2026-12-16T20:00:00-08:00")!
+    let input = """
+    Current session: 3% used · 8m of 5h · resets Dec 15 at 12am (America/Los_Angeles)
+    Current week (all models): 17% used · day 5 of 7 · resets Dec 16 at 8pm (America/Los_Angeles)
+    Current week (Sonnet only): 0% used • 第 5 天 / 共 7 天 | resets Dec 16 at 8pm (America/Los_Angeles) · extra
+    """
+    let rows = ClaudeCodeProvider.parseUsageText(input, now: now).windows
+    guard rows.map(\.remainingPercent) == [97,83,100],
+          rows.map(\.resetState) == [.scheduled(midnight), .scheduled(weekly), .scheduled(weekly)] else {
+        print("FAIL: Claude 2.1.345 progress fields:",rows.map(\.resetState)); exit(1)
+    }
+    func parse(_ suffix: String) -> QuotaResetState? {
+        ClaudeCodeProvider.parseUsageText("Current session: 3% used" + suffix, now: now).windows.first?.resetState
+    }
+    for prefix in [" ", " · ", " - ", " · 1h 8m of 5h · ", " • 8m of 5h | "] {
+        precondition(parse(prefix + "resets Dec 15 at 12am (America/Los_Angeles)") == .scheduled(midnight))
+    }
+    precondition(parse(" · 8m of 5h · resets Dec 15 at 3am (America/Port-au-Prince)") == .scheduled(midnight))
+    for suffix in [" · 8m of 5h", " · presets 10pm (UTC)", " · 8m of 5h · resets garbage", " · 8m of 5h\nresets 10pm (UTC)"] {
+        precondition(parse(suffix) == .unknown)
+    }
+    print("OK: Claude legacy and 2.1.345, progress, scopes, time zones and missing/invalid resets")
+ }
  static func main() {
+    claudeUsage()
     precondition(!useEnglish("zh-Hans", ["LANG":"en_US.UTF-8"], ["en"]))
     precondition(useEnglish("en", ["LANG":"zh_CN"], ["zh"]))
     precondition(!useEnglish(nil, ["LC_MESSAGES":"zh_TW.UTF-8", "LANG":"en"], []))

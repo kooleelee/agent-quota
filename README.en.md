@@ -12,8 +12,8 @@ Codex
 𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀  𝟻𝟸% · 𝟶𝟼𝚍 𝟶𝟼𝚑
 
 Claude Code
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣿ 𝟷𝟶𝟶% · 𝙵𝚞𝚕𝚕
-𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀  𝟾𝟹% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣷  𝟿𝟿% · 𝟶𝟷𝚑 𝟸𝟸𝚖
+𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀  𝟾𝟹% · 𝟶𝟸𝚍 𝟷𝟶𝚑
 
 Antigravity (Gemini)
 𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀  𝟾𝟸% · 𝟶𝟷𝚑 𝟹𝟶𝚖
@@ -91,6 +91,7 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 
 ## Reading the output
 
+- **Claude Code 2.1.345:** v2.0.1 restores both five-hour and weekly countdowns. It reads the `resets` timestamp even when `/usage` inserts `8m of 5h` or `day 5 of 7` after the percentage. Earlier formats still work.
 - When no reset time is available, `𝙵𝚞𝚕𝚕` indicates a full quota and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗` means the reset time is unknown, not the remaining percentage. A valid countdown still appears at 100%.
 - Terminal and chat output use different spacing. Both languages use `𝙵𝚞𝚕𝚕` and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`. When a reset is due, the label is `𝙽𝚘𝚠` in English or `即将刷新` in Chinese. Alignment depends on the client and its support for Braille and mathematical monospace glyphs.
 - Automatic selection checks Hermes display settings, process locale, then macOS preferences. Non-Chinese or unknown defaults to English. Gateways use the host's settings, not your phone's.

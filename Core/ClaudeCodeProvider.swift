@@ -42,8 +42,10 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     static let maxUsageLineLength = 512
     /// Claude Code's sign-in has a hard end date; the CLI warns from 3 days before `credential_expires_at`.
     static let loginExpiryWarningWindow: TimeInterval = 3 * 24 * 3600
+    // 2.1.345 inserts progress (e.g. `8m of 5h` or `day 5 of 7`) before resets.
+    // Match a field, not a fixed position. Keep hyphens inside time zone names.
     private static let resetsSuffixRegex = try? NSRegularExpression(
-        pattern: #"^\s*[·•\-–|]?\s*resets\s+(.+?)\s*$"#,
+        pattern: #"(?:^|[·•\-–|])\s*resets\s+([^·•|]+)"#,
         options: [.caseInsensitive]
     )
     private static let trailingTimeZoneRegex = try? NSRegularExpression(
@@ -390,7 +392,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         var usingOverage: Bool
     }
 
-    /// Parses the `/usage` text lines `<title>: <N>% used[ · resets <when>]`.
+    /// Parses `/usage` lines `<title>: <N>% used[ · progress][ · resets <when>]`.
     static func parseUsageText(_ raw: String, now: Date = Date()) -> ParsedUsageText {
         let text = normalizeSpaces(raw)
         var windows: [QuotaWindow] = []
