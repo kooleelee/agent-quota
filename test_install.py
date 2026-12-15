@@ -59,11 +59,11 @@ class InstallTests(unittest.TestCase):
                 self.assertIn('acc',json.loads(p.stdout)['mcpServers'])
             if target == 'cli':
                 alias=next(line for line in p.stderr.splitlines() if line.startswith('alias acc='))
-                binary = self.dest/'cli/2.0.0/acc'
+                binary = self.dest/'cli/2.0.1/acc'
                 binary.parent.mkdir(parents=True)
                 binary.write_text('#!/bin/sh\nprintf "%s" "$0"\n')
                 binary.chmod(0o700)
-                example = '''alias acc='"$HOME/.local/share/agent-quota/cli/2.0.0/acc"' '''.rstrip()
+                example = '''alias acc='"$HOME/.local/share/agent-quota/cli/2.0.1/acc"' '''.rstrip()
                 for doc in ('README.md', 'README.en.md'):
                     self.assertIn(example, (ROOT/doc).read_text().splitlines())
                 for shortcut in (alias, example):
@@ -72,7 +72,7 @@ class InstallTests(unittest.TestCase):
                     self.assertEqual(result, str(binary))
 
     def test_existing(self):
-        b=self.dest/'openmausbot/2.0.0/acc'
+        b=self.dest/'openmausbot/2.0.1/acc'
         b.parent.mkdir(parents=True);b.write_text('keep')
         self.assertNotEqual(self.invoke('--target','openmausbot').returncode,0)
         self.assertEqual(b.read_text(),'keep')
@@ -87,9 +87,9 @@ class InstallTests(unittest.TestCase):
         self.assertIn('acc_usage',p.stderr)
         entry=json.loads(p.stdout)['mcpServers']['acc']
         self.assertEqual(entry['args'],['--mcp'])
-        binary=self.dest/'openmausbot/2.0.0/acc'
+        binary=self.dest/'openmausbot/2.0.1/acc'
         self.assertEqual(Path(entry['command']),binary)
-        self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),'Agent Quota 2.0.0')
+        self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),'Agent Quota 2.0.1')
         self.assertIn('zh | en',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)
         self.assertFalse((self.dest/'hermes').exists())

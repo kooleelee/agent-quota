@@ -1,23 +1,23 @@
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md)
+**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md) · [v2.0.1](https://github.com/kooleelee/agent-quota/releases/tag/v2.0.1)
 
-在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、重置倒计时和剩余百分比。
+在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
 ```text
-距重置 · 剩余额度
+剩余额度           距重置
 
 Codex
-𝟻𝚑 ⣿⣿⣄⣀⣀⣀⣀⣀ 𝟶𝟹𝚑 𝟺𝟾𝚖 27%
-𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀ 𝟶𝟼𝚍 𝟶𝟼𝚑 52%
+𝟻𝚑 ⣿⣿⣄⣀⣀⣀⣀⣀  𝟸𝟽% · 𝟶𝟹𝚑 𝟺𝟾𝚖
+𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀  𝟻𝟸% · 𝟶𝟼𝚍 𝟶𝟼𝚑
 
 Claude Code
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣷ 𝟶𝟷𝚑 𝟸𝟸𝚖 99%
-𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟶𝟸𝚍 𝟷𝟶𝚑 83%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣿ 𝟷𝟶𝟶% · 𝙵𝚞𝚕𝚕
+𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀  𝟾𝟹% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗
 
 Antigravity (Gemini)
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀ 𝟶𝟷𝚑 𝟹𝟶𝚖 82%
-𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀ 𝟶𝟻𝚍 𝟶𝟽𝚑 70%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀  𝟾𝟸% · 𝟶𝟷𝚑 𝟹𝟶𝚖
+𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀  𝟽𝟶% · 𝟶𝟻𝚍 𝟶𝟽𝚑
 ```
 
 ## 在哪里查看额度？
@@ -65,7 +65,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 只显示预览。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.0.0/acc`，安装器不修改客户端设置。
+- `--dry-run` 只显示预览。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.0.1/acc`，安装器不修改客户端设置。
 - 一次只能指定一个目标。安装器拒绝 `--mcp`，也不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数填 `--mcp`。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -73,7 +73,7 @@ bash install.command --target openmausbot
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias acc='"$HOME/.local/share/agent-quota/cli/2.0.0/acc"'
+alias acc='"$HOME/.local/share/agent-quota/cli/2.0.1/acc"'
 acc --version
 ```
 
@@ -91,7 +91,8 @@ hermes plugins install kooleelee/agent-quota --enable
 
 ## 显示与语言
 
-- 缺少可靠的重置时间时显示状态。进度条和倒计时需要支持盲文点阵与数学等宽字符的字体。
+- 没有重置时间时，`𝙵𝚞𝚕𝚕` 表示满额，`𝚄𝚗𝚔𝚗𝚘𝚠𝚗` 表示重置时间未知，不影响剩余百分比。即使显示 100%，只要有有效的重置时间，仍会显示倒计时。
+- 终端和聊天窗口分别调整列间距。两种语言都用等宽的 `𝙵𝚞𝚕𝚕` 和 `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`。到达重置时间时，中文显示「即将刷新」，英文显示 `𝙽𝚘𝚠`。字体需支持盲文点阵和数学等宽字符，实际对齐效果因客户端而异。
 - 自动选择语言时依次参考 Hermes 界面设置、进程语言环境和 macOS 首选语言。非中文或无法识别时默认英文。网关读取主机设置，不读取手机语言。
 
 ## 旧版、更新与移除
@@ -99,7 +100,8 @@ hermes plugins install kooleelee/agent-quota --enable
 本项目原名 `hermes-acc`，从 2.0.0 起，Hermes 只注册 `/acc`，不再注册 `/accen`、`/acczh`，也不再通过 `/acc en` 或 `/acc zh` 切换语言。语言由环境自动决定。**已有安装正常就不需要迁移。** 不要为安装到另一客户端而清理旧版。旧版独立 MCP 可能由多个客户端共用。迁移前要确认所有者、路径和用户意愿，勿将新旧版同时注册到同一客户端。
 
 - MCP / CLI：新版本在不同目录编译。核对新路径后只切换选定客户端，保留旧版以便回退。移除时先断开对应条目，确认无人再使用后才删除该目标的版本目录。
-- Hermes 2.x：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
+- Agent Quota 2.x 的 Hermes 插件：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
+- 旧版 Hermes 快捷命令：先用 `hermes config get quick_commands.acc` 核对目标。确认归属后，备份并仅更新该命令指向的程序，再发送 `/acc` 验证。无需同时安装插件。
 
 ## 隐私、成本与限制
 

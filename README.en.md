@@ -1,23 +1,23 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md)
+[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · [v2.0.1](https://github.com/kooleelee/agent-quota/releases/tag/v2.0.1)
 
-Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, time until reset and percentage left.
+Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
 ```text
-Resets in · Remaining
+Remaining          Resets in
 
 Codex
-𝟻𝚑 ⣿⣿⣄⣀⣀⣀⣀⣀ 𝟶𝟹𝚑 𝟺𝟾𝚖 27%
-𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀ 𝟶𝟼𝚍 𝟶𝟼𝚑 52%
+𝟻𝚑 ⣿⣿⣄⣀⣀⣀⣀⣀  𝟸𝟽% · 𝟶𝟹𝚑 𝟺𝟾𝚖
+𝟽𝚍 ⣿⣿⣿⣿⣄⣀⣀⣀  𝟻𝟸% · 𝟶𝟼𝚍 𝟶𝟼𝚑
 
 Claude Code
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣷ 𝟶𝟷𝚑 𝟸𝟸𝚖 99%
-𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟶𝟸𝚍 𝟷𝟶𝚑 83%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣿⣿ 𝟷𝟶𝟶% · 𝙵𝚞𝚕𝚕
+𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀  𝟾𝟹% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗
 
 Antigravity (Gemini)
-𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀ 𝟶𝟷𝚑 𝟹𝟶𝚖 82%
-𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀ 𝟶𝟻𝚍 𝟶𝟽𝚑 70%
+𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀  𝟾𝟸% · 𝟶𝟷𝚑 𝟹𝟶𝚖
+𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀  𝟽𝟶% · 𝟶𝟻𝚍 𝟶𝟽𝚑
 ```
 
 ## Choose where to see results
@@ -65,7 +65,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` only prints a preview. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.0.0/acc`. It does not edit client settings.
+- `--dry-run` only prints a preview. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.0.1/acc`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path with `--mcp` as the executable's argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -73,7 +73,7 @@ bash install.command --target openmausbot
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias acc='"$HOME/.local/share/agent-quota/cli/2.0.0/acc"'
+alias acc='"$HOME/.local/share/agent-quota/cli/2.0.1/acc"'
 acc --version
 ```
 
@@ -91,7 +91,8 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 
 ## Reading the output
 
-- A status replaces missing reset times. Use a font with mathematical monospace and Braille glyphs.
+- When no reset time is available, `𝙵𝚞𝚕𝚕` indicates a full quota and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗` means the reset time is unknown, not the remaining percentage. A valid countdown still appears at 100%.
+- Terminal and chat output use different spacing. Both languages use `𝙵𝚞𝚕𝚕` and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`. When a reset is due, the label is `𝙽𝚘𝚠` in English or `即将刷新` in Chinese. Alignment depends on the client and its support for Braille and mathematical monospace glyphs.
 - Automatic selection checks Hermes display settings, process locale, then macOS preferences. Non-Chinese or unknown defaults to English. Gateways use the host's settings, not your phone's.
 
 ## Migration and removal
@@ -99,7 +100,8 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 Formerly `hermes-acc`. Since 2.0.0, Hermes registers only `/acc`. It no longer registers `/accen` or `/acczh`, and `/acc en` and `/acc zh` no longer switch languages. Hermes selects the language automatically. **Working installations need no migration.** Never remove a previous installation to onboard a different app. A legacy binary may be shared. Confirm ownership, paths and user consent before migration. Do not register two copies in a client.
 
 - MCP / CLI: build the next release separately. Switch only the selected client after checking its new path. Keep the previous binary for rollback. Disconnect the entry before removing an unused target/version directory.
-- Hermes 2.x: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
+- Agent Quota 2.x plugin for Hermes: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
+- Legacy Hermes quick command: check `hermes config get quick_commands.acc` first. After confirming ownership, back up and update only the executable it calls. Verify with `/acc`; do not install a second copy as a plugin.
 
 ## Privacy and cost
 

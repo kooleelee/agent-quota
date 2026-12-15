@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = '2.0.0'
+VERSION = '2.0.1'
 TARGETS = ('openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes')
 ROOT = Path(__file__).resolve().parent
 

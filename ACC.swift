@@ -1,7 +1,7 @@
 import Foundation
 
 @main struct ACC {
-    static let version = "2.0.0"
+    static let version = "2.0.1"
     static func main() async {
         let args = CommandLine.arguments.dropFirst()
         let usage = """
@@ -17,11 +17,11 @@ import Foundation
         case "--help", "-h": print(usage)
         default:
             if args.first?.hasPrefix("-") == true { print(usage); exit(2) }
-            print(await report(english: useEnglish(args.first)))
+            print(await report(english: useEnglish(args.first), terminal: isatty(STDOUT_FILENO) == 1))
         }
     }
 
-    static func report(english: Bool) async -> String {
+    static func report(english: Bool, terminal: Bool = false) async -> String {
         let failed = english ? "Query failed" : "查询失败"
         let providers: [any UsageProvider] = [CodexProvider(timeoutSeconds: 20),
             ClaudeCodeProvider(timeoutSeconds: 14), AntigravityProvider(timeoutSeconds: 22)]
@@ -34,7 +34,7 @@ import Foundation
                         let snap = try await provider.fetch()
                         let values = snap.groups.map { group in
                             let prefix = snap.groups.count > 1 ? group.shortTitle + "\n" : ""
-                            return prefix + group.windows.map { render($0, english: english) }.joined(separator: "\n")
+                            return prefix + group.windows.map { render($0, english: english, terminal: terminal) }.joined(separator: "\n")
                         }.joined(separator: "\n")
                         return (id, values.isEmpty ? (english ? "No quota data" : "暂无额度数据") : values)
                     } catch let e as ProviderError {
@@ -61,7 +61,7 @@ import Foundation
             }
             for await (id, value) in group { rows[id] = value }
         }
-        var lines = [english ? "Resets in · Remaining" : "距重置 · 剩余额度"]
+        var lines = [quotaHeading(english: english, terminal: terminal)]
         for provider in providers {
             let id = provider.id
             lines.append("\n" + (id == .antigravity ? "Antigravity (Gemini)" : id.displayName) + "\n" + (rows[id] ?? failed))
