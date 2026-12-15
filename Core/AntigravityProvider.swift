@@ -118,8 +118,8 @@ public struct AntigravityProvider: UsageProvider, Sendable {
             throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
-        let geminiGroups = rawGroups.filter { Self.isGeminiGroupName($0.name) }
-        let groups: [QuotaGroup] = Array(geminiGroups.enumerated().compactMap { index, group in
+        let geminiGroups = rawGroups.lazy.filter { !$0.buckets.isEmpty && Self.isGeminiGroupName($0.name) }
+        let groups = geminiGroups.prefix(Sanitizer.maxGroupsPerProvider).enumerated().map { index, group in
             let sortedBuckets = group.buckets.sorted { lhs, rhs in
                 bucketSortOrder(lhs.window) < bucketSortOrder(rhs.window)
             }
@@ -136,15 +136,12 @@ public struct AntigravityProvider: UsageProvider, Sendable {
                     windowMinutes: minutes
                 )
             }
-            guard !windows.isEmpty else { return nil }
-            let (displayName, shortName) = localizedGroupNames(group.name)
             return QuotaGroup(
-                id: "agy-group-\(index)-\(Sanitizer.sanitizeText(group.name, maxLength: 32))",
-                title: displayName,
-                shortTitle: shortName,
+                id: "agy-group-\(index)",
+                title: group.name,
                 windows: windows
             )
-        }.prefix(1))
+        }
 
         guard !groups.isEmpty else {
             throw ProviderError(provider: .antigravity, kind: .invalidResponse)
@@ -293,15 +290,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         return lower.contains("gemini") && !lower.contains("claude") && !lower.contains("gpt")
     }
 
-    private static func localizedGroupNames(_ name: String) -> (String, String) {
-        if isGeminiGroupName(name) {
-            return ("Gemini 模型", "Gemini")
-        }
-        return (name, name)
-    }
-
-    /// Extracts the most actionable error line from verbose multi-line Go/glog CLI stderr so leading startup logs
-    /// never truncate the real root cause when clamped to 280 characters.
+    /// Prefer the failure line over unrelated startup logs when classifying verbose CLI errors.
     static func extractMeaningfulErrorDetail(from raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 240 else { return trimmed }

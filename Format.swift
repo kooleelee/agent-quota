@@ -63,10 +63,13 @@ private func clock(_ short: String) -> String? {
     return pair(unit == "m" ? 0 : major) + "𝚑 " + pair(unit == "m" ? major : minor) + "𝚖"
 }
 
-// Keep localized legacy labels out of numeric columns. Unknown names and
-// scoped Claude windows belong on a separate line, never in the period field.
+// A scoped weekly name is display text, never a period (even if it looks like one).
+private extension QuotaWindow {
+    var isScopedWeek: Bool { id.hasPrefix("claude-7d-") }
+}
+
 func periodLabel(_ w: QuotaWindow) -> String {
-    if let standard = ["5小时":"𝟻𝚑", "每周":"𝟽𝚍", "每日":"𝟷𝚍"][w.shortLabel] { return standard }
+    if !w.isScopedWeek, let standard = ["5小时":"𝟻𝚑", "每周":"𝟽𝚍", "每日":"𝟷𝚍"][w.shortLabel] { return standard }
     if let minutes = w.windowMinutes, minutes > 0 {
         if minutes.isMultiple(of: 1440) { return mono(String(minutes / 1440)) + "𝚍" }
         if minutes.isMultiple(of: 60) { return mono(String(minutes / 60)) + "𝚑" }
@@ -83,8 +86,7 @@ func periodLabel(_ w: QuotaWindow) -> String {
 func render(_ w: QuotaWindow, english: Bool = false, terminal: Bool = false, periodWidth: Int = 2) -> String {
     let label = periodLabel(w)
     let period = label + padding(max(0, periodWidth - label.count), terminal: terminal)
-    let scoped = w.id.hasPrefix("claude-7d-")
-    let prefix = (scoped || label == "??") && !w.shortLabel.isEmpty ? w.shortLabel + "\n" : ""
+    let prefix = (w.isScopedWeek || label == "??") && !w.shortLabel.isEmpty ? w.shortLabel + "\n" : ""
     let short = QuotaFormatter.formatShortCountdown(for: w.resetState)
     let digits = mono(String(w.remainingPercent))
     let percent = padding(3 - digits.count, terminal: terminal) + digits + "%"

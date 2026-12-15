@@ -58,6 +58,13 @@ class InstallTests(unittest.TestCase):
             (p/'plugin.yaml').write_text('version: ../bad')
             self.assertNotEqual(subprocess.run(command,env=env,capture_output=True).returncode,0)
 
+    def test_no_arguments_shows_terminal_help(self):
+        p = self.invoke()
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('bash install.command --target cli --dry-run', p.stderr)
+        self.assertNotIn('install_agent_quota.py', p.stderr)
+        self.assertFalse(self.dest.exists())
+
     def test_ambiguous(self):
         for args in [(),('--mcp',),('--target','../hermes'),('--target','unknown'),
                      ('--target','openmausbot','--target','hermes'),('--target','cli','--force')]:
@@ -65,6 +72,33 @@ class InstallTests(unittest.TestCase):
             self.assertNotEqual(p.returncode,0)
             self.assertFalse(self.dest.exists())
             self.assertEqual(self.snapshot(),self.before)
+
+    def test_preview_conflicts(self):
+        folder = self.dest/'cli'/VERSION
+        folder.mkdir(parents=True)
+        for name in ('agent-quota', 'acc'):
+            existing = folder/name
+            existing.write_text('keep')
+            for extra in (['--dry-run'], []):
+                p = self.invoke('--target', 'cli', *extra)
+                self.assertNotEqual(p.returncode, 0, p.stderr)
+                self.assertIn(str(existing), p.stderr)
+                self.assertEqual(p.stdout, '')
+                self.assertEqual(existing.read_text(), 'keep')
+                self.assertEqual(list(folder.iterdir()), [existing])
+            existing.unlink()
+        (folder/'acc').symlink_to('missing')
+        self.assertNotEqual(self.invoke('--target', 'cli', '--dry-run').returncode, 0)
+        self.assertTrue((folder/'acc').is_symlink())
+
+    def test_preview_rejects_unsafe_path(self):
+        other = self.dest/'other'
+        other.mkdir(parents=True)
+        (self.dest/'cli').symlink_to(other)
+        p = self.invoke('--target', 'cli', '--dry-run')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(p.stdout, '')
+        self.assertEqual(list(other.iterdir()), [])
 
     def test_previous_release(self):
         old = self.dest/'cli/2.0.1/acc'
@@ -175,7 +209,9 @@ class InstallTests(unittest.TestCase):
         schema = results[0]['result']['tools'][0]['inputSchema']
         self.assertEqual(schema['properties']['layout']['default'],'monospace')
         for result in results[1:]:
-            self.assertEqual(result['error']['code'],-32602)
+            self.assertNotIn('error', result)
+            self.assertIs(result['result']['isError'], True)
+            self.assertIn('layout', result['result']['content'][0]['text'])
         self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),f'Agent Quota {VERSION}')
         self.assertIn('agent-quota [zh | en',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)

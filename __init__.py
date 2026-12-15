@@ -49,6 +49,10 @@ def _binary(path):
     return info
 
 
+class _CacheBusy(TimeoutError):
+    pass
+
+
 @contextmanager
 def _locked(cache, exclusive, wait=155):
     import fcntl
@@ -67,7 +71,7 @@ def _locked(cache, exclusive, wait=155):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError('Cache busy')
+                    raise _CacheBusy('Cache busy')
                 time.sleep(0.05)
         yield
     finally:
@@ -156,6 +160,8 @@ def quota(raw_args=""):
         if result:
             _prune(binary)
         return result
+    except _CacheBusy:
+        return "Agent Quota is busy. Try again later." if not chinese else "Agent Quota 正忙，请稍后重试。"
     except subprocess.TimeoutExpired:
         return "Agent Quota timed out. Try again later." if not chinese else "Agent Quota 超时，请稍后重试。"
     except (OSError, ValueError, subprocess.CalledProcessError):

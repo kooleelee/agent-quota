@@ -20,6 +20,9 @@ async def check():
             assert 'language' in props and 'layout' in props, 'Missing optional layout parameter'
             assert set(props['layout']['enum']) == {'chat', 'monospace'}
             assert props['layout']['default'] == 'chat'
+            bad = await client.call_tool('acc_usage', {'layout':'wide'})
+            error = bad.model_dump(by_alias=True)
+            assert error['isError'] and 'layout' in error['content'][0]['text']
             for params in ({'language':'en', 'layout':'monospace'}, {'language':'zh', 'layout':'chat'}):
                 result = await client.call_tool('acc_usage', params)
                 assert not result.model_dump(by_alias=True).get('isError')

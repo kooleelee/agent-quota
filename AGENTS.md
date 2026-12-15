@@ -21,4 +21,4 @@ Report build, connection and query separately. For MCP, distinguish **added**, *
 
 ## For contributors / 贡献者
 
-For changes to installation behavior, run `AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter` in a scratch environment. This is not a user installation step.
+Run `AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter` in a scratch environment. This skips the optional SDK test. For full verification use Python 3.10+ with `mcp` installed and add `AGENT_QUOTA_SDK_TEST=1` before `python3`; a missing SDK then fails the run. These are offline contributor checks, not installation steps.

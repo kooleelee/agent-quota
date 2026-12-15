@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.2.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.2.1` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -67,7 +67,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` only prints a preview. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.2.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.2.1/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -89,7 +89,7 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.2.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.2.1/agent-quota"'
 agent-quota --version
 ```
 
@@ -125,11 +125,15 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 
 Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule. Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access. Claude may show a cached result up to an hour old or round usage below 1% down to zero. If a future CLI sends `/usage` to a model, one query may incur costs; stop retrying if warned.
 
+Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups, 8 windows per group). Group names appear only when there is more than one group.
+
 **Pause scope:** after detecting a model call, the current MCP process skips further Claude runs. Codex and Antigravity remain available. Detection happens after the call and cannot prevent the first charge. Restarting MCP clears the pause. CLI and Hermes commands start a fresh process per invocation and do not retain it. Check the Claude CLI version and behavior before resuming.
 
 CLI and native Hermes commands do not need an LLM turn. MCP clients may use tokens to invoke tools or process results. The server uses stdio, not a listening port. Use trusted local clients only: remote or sandboxed hosts may lack access to Mac CLIs, and shared workspace users may see quotas. Configuration and protocol support do not imply end-to-end tests in every app.
 
 **Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and render independently by language and layout. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
+
+Invalid `language` or `layout` values and unknown input fields return an `acc_usage` tool result with `isError: true` without running a query. Unknown tools and malformed requests still return protocol errors.
 
 **Custom configuration:** Only Codex receives `CODEX_HOME`, and only Claude receives `CLAUDE_CONFIG_DIR`. Use an absolute, non-temporary directory you own with trusted parents and no group or other write access. Unsafe overrides stop that provider rather than switching accounts. Hermes also forwards `LC_CTYPE` and XDG config, data and cache directories, not API keys. Use `agy login` to sign in to Antigravity.
 
@@ -139,12 +143,12 @@ Hermes builds in the active profile’s `cache/agent-quota`. After a successful 
 
 The repository directory is `agent-quota`. The Swift entry point is `AgentQuota` in `AgentQuota.swift`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
-The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, CLI and MCP. Use a Python environment with the `mcp` SDK (tested with 2.3.0).
+The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, CLI and MCP. It skips the optional Python SDK test by default.
 
 Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs`. Builds generate a Swift version file in a temporary directory.
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
+AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
 ```
 
-Omit `AGENT_QUOTA_SDK_TEST=1` if the SDK is unavailable. `test_runtime.py` runs `test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.
+For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `test_runtime.py` runs `test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.

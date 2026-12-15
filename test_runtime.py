@@ -246,9 +246,15 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
                             'printf "%s|%s|%s" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$ANTHROPIC_API_KEY" > '+name+'.vars\n')
             stub.chmod(0o700)
         self.invoke('en')
-        for name, expected in [('claude',str(paths['CLAUDE_CONFIG_DIR'])+'||'),
-                               ('codex','|'+str(paths['CODEX_HOME'])+'|'), ('agy','||')]:
-            self.assertEqual((self.folder/(name+'.vars')).read_text(),expected)
+        for name, key in [('claude', 'CLAUDE_CONFIG_DIR'), ('codex', 'CODEX_HOME'), ('agy', None)]:
+            # Foundation may spell /private/var/... as /var/... on macOS.
+            values = (self.folder/(name+'.vars')).read_text().split('|')
+            self.assertEqual(len(values), 3)
+            for field, value in zip(('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTHROPIC_API_KEY'), values):
+                if field == key:
+                    self.assertTrue(os.path.isabs(value) and os.path.samefile(value, paths[key]), name)
+                else:
+                    self.assertEqual(value, '', (name, field))
         for path in paths.values():
             path.chmod(0o777)
         (self.folder/'claude.vars').unlink()
@@ -257,6 +263,27 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         self.assertIn('Invalid configuration directory',self.invoke('en').stdout)
         self.assertFalse((self.folder/'claude.vars').exists())
         self.assertFalse((self.folder/'codex.vars').exists())
+
+    def test_tool_input_errors(self):
+        with self.server() as (send, receive):
+            send('initialize', 1, protocolVersion='2025-11-25')
+            self.assertEqual(receive()['result']['protocolVersion'], '2025-11-25')
+            send('notifications/initialized')
+            for i, params in enumerate(({}, {'name':'unknown'}, {'name':'acc_usage','arguments':[]}), 2):
+                send('tools/call', i, **params)
+                self.assertEqual(receive()['error']['code'], -32602)
+            for i, args in enumerate(({'language':'fr'}, {'layout':'wide'}, {'language':None},
+                                      {'layout':False}, {'unexpected':'private'}), 5):
+                send('tools/call', i, name='acc_usage', arguments=args)
+                reply = receive()
+                self.assertEqual(reply['id'], i)
+                self.assertNotIn('error', reply)
+                self.assertIs(reply['result']['isError'], True)
+                text = reply['result']['content'][0]['text']
+                self.assertIn('language', text)
+                self.assertIn('layout', text)
+                self.assertNotIn('private', text)
+        self.assertEqual(self.log.read_text(), '')
 
     def test_protocol_errors(self):
         invalid = {'jsonrpc':'2.0','method':'tools/call','params':{'name':'acc_usage'},'id':True}
@@ -268,6 +295,36 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         self.assertTrue(all(r['id'] is None for r in replies[:-1]))
         self.assertEqual(replies[-1]['id'],'ok')
         self.assertEqual(self.log.read_text(),'')
+
+    def test_gemini_groups(self):
+        pro = {'name':'Gemini Pro', 'buckets':[dict(id='a', window='daily', remaining_fraction=0.33)]}
+        flash = {'name':'Gemini Flash', 'buckets':[dict(id='b', window='daily', remaining_fraction=0.77)]}
+        other = dict(pro, name='Claude / Gemini')
+        for first, second in ((pro, flash), (flash, pro)):
+            self.fixture('agy', json.dumps({'command':{'data':{'groups':[other, first, second]}}}))
+            report = self.invoke('en').stdout.split('Antigravity (Gemini)')[-1]
+            self.assertNotIn('Claude', report)
+            self.assertEqual(report.count('% · '), 2)
+            self.assertLess(report.index(first['name']), report.index(second['name']))
+            self.assertRegex(report, 'Gemini Pro\n[^\n]*𝟹𝟹%')
+            self.assertRegex(report, 'Gemini Flash\n[^\n]*𝟽𝟽%')
+        self.fixture('agy', json.dumps({'command':{'data':{'groups':[other, pro]}}}))
+        single = self.invoke('zh').stdout
+        self.assertIn('𝟹𝟹%', single)
+        self.assertNotIn('Gemini Pro', single)
+
+        groups = [dict(pro, buckets=[])] + [dict(pro, name=f'Gemini {n:02}') for n in range(17)]
+        self.fixture('agy', json.dumps({'command':{'data':{'groups':groups}}}))
+        report = self.invoke('en').stdout.split('Antigravity (Gemini)')[-1]
+        self.assertEqual(report.count('% · '), 16)
+        self.assertIn('Gemini 15', report)
+        self.assertNotIn('Gemini 16', report)
+
+    def test_weekly_scope_is_not_a_period(self):
+        self.fixture('claude', json.dumps(dict(num_turns=0, local_command='usage',
+                                              result='Current week (5小时): 33% used')))
+        for lang in ('zh', 'en'):
+            self.assertIn('5小时\n𝟽𝚍 ', self.invoke(lang).stdout)
 
     def test_periods(self):
         buckets = [dict(id=w,window=w,remaining_fraction=n) for w,n in
@@ -282,6 +339,10 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
 
     @unittest.skipUnless(os.environ.get('AGENT_QUOTA_SDK_TEST') == '1', 'set AGENT_QUOTA_SDK_TEST=1 for mcp SDK')
     def test_sdk(self):
+        from importlib.util import find_spec
+        if find_spec('mcp') is None:
+            self.fail('AGENT_QUOTA_SDK_TEST=1 requires Python 3.10+ with the mcp SDK. '
+                      'Omit this flag to run the offline suite without the SDK.')
         self.fixture('agy', '{"command":{"data":{"groups":[{"name":"Gemini","buckets":[{"id":"a","window":"14d","remaining_fraction":0.4}]}]}}}')
         subprocess.run([sys.executable,'-B',ROOT/'test_mcp.py'], check=True, timeout=30,
                        env=dict(os.environ, AGENT_QUOTA_SERVER=str(self.binary)))

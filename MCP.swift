@@ -106,12 +106,17 @@ extension AgentQuota {
             response["result"] = ["tools":[tool]]
         case "tools/call":
             guard params["name"] as? String == "acc_usage",
-                  let args = (params["arguments"] ?? Object()) as? Object,
-                  args.keys.allSatisfy({ $0 == "language" || $0 == "layout" }),
+                  let args = (params["arguments"] ?? Object()) as? Object else {
+                response["error"] = ["code":-32602, "message":"Expected acc_usage with an optional arguments object"] as Object
+                break
+            }
+            // Input schema errors belong in the tool result so the caller can correct them.
+            guard args.keys.allSatisfy({ $0 == "language" || $0 == "layout" }),
                   let layoutName = (args["layout"] ?? defaultLayout.rawValue) as? String,
                   let layout = QuotaLayout(rawValue: layoutName),
                   args["language"] == nil || ["en","zh"].contains(args["language"] as? String ?? "") else {
-                response["error"] = ["code":-32602, "message":"Expected acc_usage with optional language (zh|en) and layout (chat|monospace)"] as Object
+                let help = "Use only optional language (zh|en) and layout (chat|monospace) strings."
+                response["result"] = ["isError":true, "content":[["type":"text", "text":help]]] as Object
                 break
             }
             guard pending.count < 128 else {

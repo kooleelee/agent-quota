@@ -1,5 +1,5 @@
 name: agent-quota
-version: 2.2.0
+version: 2.2.1
 description: Agent Quota · Local Codex, Claude Code and Antigravity quota via /acc on macOS
 author: koolee
 provides:

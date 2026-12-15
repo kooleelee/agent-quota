@@ -53,7 +53,8 @@ def warn_previous(binary):
                       file=sys.stderr)
 
 
-def install(binary):
+def check_destination(binary, *, create=False):
+    """Validate existing ancestors without following links. Only installation may mkdir."""
     home = Path.home()
     if not home.is_absolute() or home == Path('/') or os.geteuid() == 0:
         raise SystemExit('Use a normal local user account, not root. / 请使用普通本地用户账户。')
@@ -61,33 +62,48 @@ def install(binary):
     created = False
     for segment in binary.parent.relative_to(home).parts:
         folder = folder / segment
+        if create:
+            try:
+                folder.mkdir(mode=0o700)
+                created = folder == binary.parent
+            except FileExistsError:
+                pass
         try:
-            folder.mkdir(mode=0o700)
-            created = folder == binary.parent
-        except FileExistsError:
-            pass
-        info = folder.lstat()
+            info = folder.lstat()
+        except FileNotFoundError:
+            if not create:
+                return None  # The destination cannot exist; preview must not create it.
+            raise
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise SystemExit('Refusing linked, unowned or shared directory / 拒绝链接或不安全目录: '+str(folder))
+    return info if created else None
+
+
+def install(binary):
+    created = check_destination(binary, create=True)
     try:
-        build_binary(binary, home)
+        check_conflicts(binary)
+        build_binary(binary, Path.home())
     except BaseException:
         if created:
             try:
-                if os.path.samestat(info, folder.lstat()):
-                    folder.rmdir()  # Never remove a populated, preexisting or replaced version.
+                if os.path.samestat(created, binary.parent.lstat()):
+                    binary.parent.rmdir()  # Never remove a populated, preexisting or replaced version.
             except OSError:
                 pass
         raise
 
 
-def build_binary(binary, home):
+def check_conflicts(binary):
     # Do not add a second executable beside an existing installation of this version.
     previous = binary.with_name('acc')
     if os.path.lexists(previous):
         raise SystemExit('Existing Agent Quota installation / 已有安装，未更改: '+str(previous))
     if os.path.lexists(binary):
         raise SystemExit('Already exists; not replaced / 已存在，未覆盖: '+str(binary))
+
+
+def build_binary(binary, home):
     with tempfile.TemporaryDirectory(dir=binary.parent, prefix='.build-') as stage:
         tmp = Path(stage)
         sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/name for name in ('Format.swift','MCP.swift','AgentQuota.swift')]
@@ -101,9 +117,14 @@ def build_binary(binary, home):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(allow_abbrev=False,description='Agent Quota: select exactly one client / 明确指定一个安装目标。')
+    parser = argparse.ArgumentParser(prog='bash install.command', allow_abbrev=False, description='Agent Quota: select exactly one client / 明确指定一个安装目标。')
     parser.add_argument('--target',required=True,choices=TARGETS,action='append')
     parser.add_argument('--dry-run',action='store_true',help='Preview only / 仅预览')
+    if len(sys.argv) == 1:
+        parser.print_help(sys.stderr)
+        print('Run in Terminal from the repository directory. / 请在终端进入项目目录，指定目标。\n'
+              'Preview example / 预览示例：bash install.command --target cli --dry-run', file=sys.stderr)
+        raise SystemExit(2)
     args = parser.parse_args()
     if len(args.target) != 1:
         parser.error('Choose one target / 只允许一个目标')
@@ -111,6 +132,9 @@ def main():
     binary = Path.home()/'.local'/'share'/'agent-quota'/target/VERSION/'agent-quota'
     if target != 'hermes':
         warn_previous(binary)
+        if args.dry_run:
+            check_destination(binary)
+            check_conflicts(binary)
     if args.dry_run:
         print('Preview only / 仅预览: '+target, file=sys.stderr)
     elif target != 'hermes':

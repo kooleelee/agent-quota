@@ -27,6 +27,19 @@ class AdapterTests(unittest.TestCase):
             override.start()
             self.addCleanup(override.stop)
 
+    def test_busy_cache(self):
+        lock = adapter._locked
+        with lock(self.cache, exclusive=True), \
+             patch.object(adapter, '_locked', side_effect=lambda cache, exclusive: lock(cache, exclusive, wait=0)), \
+             patch.object(adapter.subprocess, 'run') as proc:
+            for lang, message in [('zh', '正忙'), ('en', 'busy')]:
+                with patch.object(sys.modules['hermes_cli.config'], 'load_config',
+                                  return_value={'display': {'language': lang}}):
+                    result = adapter.quota()
+                    self.assertIn(message, result)
+                    self.assertNotIn('Swift', result)
+            proc.assert_not_called()
+
     def test_adapter(self):
         for preference, locale, expected in [('auto','zh_TW','zh'), ('en','zh_CN','en'),
                                              ('cmn-Hans','en','zh'), ('yue','en','zh'),
