@@ -1,6 +1,6 @@
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md) · `v2.3.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md) · `v2.4.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -22,10 +22,11 @@ Antigravity (Gemini)
 
 ## 在哪里查看额度？
 
-例如，在 Cursor 里查 Codex 额度，目标就选 `cursor`。Agent Quota 的项目目录和可执行文件都叫 `agent-quota`。为兼容已有配置，MCP 服务键保留 `acc`，工具名为 `acc_usage`。只有 Hermes 注册 `/acc`。终端和 Hermes 原生命令不需要模型生成回复；MCP 客户端让模型选择工具或整理结果时会消耗对话 Token。
+例如，在 Cursor 里查 Codex 额度，目标就选 `cursor`。Agent Quota 的项目目录和可执行文件都叫 `agent-quota`。为兼容已有配置，MCP 服务键保留 `acc`，工具名为 `acc_usage`。Hermes 和 Claude Code 插件注册 `/acc`。终端、Hermes 原生命令和 Claude Code 插件不需要模型生成回复；MCP 客户端让模型选择工具或整理结果时会消耗对话 Token。
 
 |使用位置 | `--target` | 如何接入 | 对话 Token |
 |---|---|---|---|
+| Claude Code `/acc` | 不需要 | `claude plugin` 安装插件，见下文 | 0 |
 | OpenMausBot | `openmausbot` | 在客户端添加 `acc`，再启用 | 经模型调用时消耗 |
 | Claude Desktop | `claude-desktop` | 将 `acc` 合并到 `mcpServers` | 经模型调用时消耗 |
 | Cursor | `cursor` | 将 `acc` 合并到 MCP 配置的 `mcpServers` | 经模型调用时消耗 |
@@ -54,7 +55,29 @@ Claude Code 默认使用 `--scope local`。请在目标项目目录执行安装�
 只为当前 Hermes 配置安装 https://github.com/kooleelee/agent-quota 。遵守 AGENTS.md，先检查 /acc 和旧插件，有冲突就停下。安装后验证 /acc，不重启网关。
 ```
 
+**Claude Code `/acc`（零 Token）**
+
+```text
+在 Claude Code 安装 https://github.com/kooleelee/agent-quota 的 agent-quota 插件。遵守 AGENTS.md，先检查是否已有 agent-quota 插件或 /acc 命令，有冲突就停下问我。安装范围不明确时先问我。用 claude plugin 安装，不改其他设置。装好后告诉我新开会话发送 /acc 验证。
+```
+
 ## 自己安装
+
+### Claude Code `/acc`（插件）
+
+在 Claude Code 中输入 `/acc`，由插件的本地 hook 直接显示报告，**不经过模型，不消耗对话 Token**。需要 Claude Code 2.1.295 或更高版本。
+
+```bash
+claude plugin marketplace add kooleelee/agent-quota
+claude plugin install agent-quota@agent-quota
+```
+
+- 也可以在 Claude Code 里输入 `/plugin install agent-quota --marketplace kooleelee/agent-quota` 一步完成。默认装到用户级（所有项目可用）；只想装到当前项目时加 `--scope project` 或 `--scope local`。
+- 新开会话后发送 **`/acc`**。首次使用会编译程序，约需半分钟到一分钟，之后每次只查询。程序缓存在 `~/.claude/plugins/data/` 下该插件的目录，卸载插件时一并删除。
+- 可选参数：`/acc zh`、`/acc en` 指定语言，`/acc monospace`、`/acc chat` 指定布局。终端版默认等宽布局，桌面应用和 IDE 默认聊天布局。
+- Claude Code 会把报告标为“已阻止的提示”：桌面应用显示为“钩子已阻止您的提示词”警告卡片，终端在报告上方显示 `UserPromptExpansion operation blocked by hook:`。这表示命令已由本地 hook 处理、未发给模型，属正常现象。
+- 插件与 MCP 互不影响：已添加的 `acc` MCP 服务可以保留，供模型在对话中按需查询。
+- 移除：`claude plugin uninstall agent-quota@agent-quota`。
 
 ### MCP 或终端
 
@@ -67,7 +90,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 不写入文件。同版本目录中已有 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.3.0/agent-quota`，安装器不修改客户端设置。
+- `--dry-run` 不写入文件。同版本目录中已有 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.4.0/agent-quota`，安装器不修改客户端设置。
 - 一次只能指定一个目标。安装器拒绝 `--mcp`，也不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -89,7 +112,7 @@ v2.0.2 的 `acc_usage` 支持可选参数 `layout`。如果用 Markdown 代码�
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.3.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.4.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -119,6 +142,7 @@ Agent Quota 从 2.0.0 起在 Hermes 中只注册 `/acc`。语言由环境自动�
 
 - MCP / CLI：安装器提示同一目标的其他版本，保留旧文件；同版本已有 `acc` 或 `agent-quota` 时拒绝写入。新版本在不同目录编译。核对新路径后只切换选定客户端，保留旧版以便回退。移除时先断开对应条目，确认无人再使用后才删除该目标的版本目录。
 - Agent Quota 2.x 的 Hermes 插件：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
+- Claude Code 插件：`claude plugin update agent-quota@agent-quota` 或 `claude plugin uninstall agent-quota@agent-quota`。只在版本号变化时更新。
 - 旧版 Hermes 快捷命令：先用 `hermes config get quick_commands.acc` 核对目标。确认归属后，备份并仅更新该命令指向的程序，再发送 `/acc` 验证。无需同时安装插件。
 
 ## 隐私、成本与限制
@@ -129,7 +153,7 @@ Antigravity 只显示非空的 Gemini 组。多个组按返回顺序分别显示
 
 **暂停范围**：检测到模型调用后，当前 MCP 进程不再运行 Claude，Codex 和 Antigravity 仍可查询。检测发生在调用之后，不能防止首次费用。重启 MCP 会清除暂停状态；终端与 Hermes 每次查询都启动新进程，不跨进程保留暂停。请先确认 Claude CLI 版本及行为，再恢复查询。
 
-终端与 Hermes 原生命令无需模型生成回复；MCP 客户端选择工具、处理结果可能消耗 Token。只启用本机可信客户端，MCP 使用 stdio，不监听端口。远程主机或沙箱可能无法访问 Mac 的 CLI；共享工作区成员可能看到用量。支持标准协议和配置格式，不代表已在每个客户端内逐一实测。
+终端、Hermes 原生命令和 Claude Code 插件的 `/acc` 无需模型生成回复；MCP 客户端选择工具、处理结果可能消耗 Token。只启用本机可信客户端，MCP 使用 stdio，不监听端口。远程主机或沙箱可能无法访问 Mac 的 CLI；共享工作区成员可能看到用量。支持标准协议和配置格式，不代表已在每个客户端内逐一实测。
 
 **MCP 并发**：同一进程内重叠的 `acc_usage` 请求共享一次额度查询，各自选择语言和布局。查询期间仍可响应 `ping` 和 `tools/list`。取消通知只撤销对应请求的回复，不会中断凭证刷新或模型调用检测。服务忽略空白行，其他无法解析的 JSON 返回 `-32700`。最多同时等待 128 个查询请求。
 
@@ -137,7 +161,7 @@ Antigravity 只显示非空的 Gemini 组。多个组按返回顺序分别显示
 
 **自定义配置**：仅将 `CODEX_HOME` 交给 Codex、`CLAUDE_CONFIG_DIR` 交给 Claude。请使用自己拥有且不允许组或其他用户写入的绝对目录（非临时目录，父目录也需可信）。不安全时该服务停止查询，不切换到默认账户。Hermes 也会转发 `LC_CTYPE` 及 XDG 的配置、数据和缓存目录，不传递 API 密钥。Antigravity 登录请运行 `agy login`。
 
-Hermes 在当前配置的 `cache/agent-quota` 内编译。运行成功后尝试保留当前程序和最近的一份历史程序，不清理独立客户端安装。Codex、Antigravity 和 Claude 的查询超时分别为 20、22 和 20 秒。Claude 额外登录诊断最多 4 秒。检测到超额计费时会显示警告。
+Hermes 在当前配置的 `cache/agent-quota` 内编译，Claude Code 插件在 `~/.claude/plugins/data/` 下该插件目录的 `cache` 内编译，两者都只转发上述环境变量。运行成功后尝试保留当前程序和最近的一份历史程序，不清理独立客户端安装。Codex、Antigravity 和 Claude 的查询超时分别为 20、22 和 20 秒。Claude 额外登录诊断最多 4 秒。检测到超额计费时会显示警告。
 
 **Swift 编译缓存**：每个 MCP / CLI 目标在 `~/.local/share/agent-quota/<目标>/swift-modules` 下跨版本复用模块，Hermes 在当前配置的 `cache/agent-quota/swift-modules` 下复用。目录仅限当前用户，不跨客户端共享，不存放额度或登录信息。安装器不会自动删除缓存；移除目标时，确认没有编译任务后可单独删除该目标的 `swift-modules`。
 
@@ -145,12 +169,12 @@ Hermes 在当前配置的 `cache/agent-quota` 内编译。运行成功后尝试�
 
 仓库目录为 `agent-quota`，Swift 入口为 `AgentQuota.swift` 中的 `AgentQuota`。`install.command` 调用 `install_agent_quota.py`。以下命令在仓库根目录运行，安装测试使用临时目录。
 
-以下离线测试包括安装器真实编译、Swift 解析与排版、Hermes 适配器、CLI 和 MCP。默认跳过可选的 Python SDK 测试。
+以下离线测试包括安装器真实编译、Swift 解析与排版、Hermes 适配器、Claude Code hook、CLI 和 MCP。默认跳过可选的 Python SDK 测试。
 
-版本号只在 `plugin.yaml` 修改，再运行 `python3 -B build_support.py --update-docs` 更新示例。安装器、Hermes 与测试共用 `build_support.py`，在临时目录生成 Swift 版本号与查询超时配置。
+版本号只在 `plugin.yaml` 修改，再运行 `python3 -B build_support.py --update-docs` 更新示例和 `.claude-plugin/plugin.json`。安装器、Hermes 与测试共用 `build_support.py`，在临时目录生成 Swift 版本号与查询超时配置。
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
+AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
 ```
 
 完整验证请使用已安装 `mcp` SDK（已验证 2.3.0）的 Python 3.10+，在 `python3` 前加 `AGENT_QUOTA_SDK_TEST=1`。显式启用后，缺少 SDK 会导致测试失败。`test_runtime.py` 使用独立测试程序和模拟 CLI 运行 `test_mcp.py`，不读取真实额度。若直接设置 `AGENT_QUOTA_SERVER` 指向正式程序运行 `test_mcp.py`，则会发起实际查询，请先确认授权与费用风险。

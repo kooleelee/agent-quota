@@ -117,17 +117,22 @@ class _BuildLoader(SourceFileLoader):
 def quota(raw_args=""):
     from hermes_cli.config import load_config
     lang = _language((load_config().get("display") or {}).get("language"))
-    chinese = lang == 'zh'
+    if sys.platform != "darwin":
+        return run_cached(None, [lang], chinese=lang == 'zh')
+    from hermes_constants import get_hermes_home
+    return run_cached(Path(get_hermes_home()) / "cache" / "agent-quota", [lang], chinese=lang == 'zh')
+
+
+def run_cached(cache, args, *, chinese):
+    """Build these sources once per cache, then run one query. Shared by Hermes and the Claude Code hook."""
     if sys.platform != "darwin":
         return "Agent Quota requires macOS and Swift 6." if not chinese else "Agent Quota 需要 macOS 和 Swift 6。"
-    from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
 
     try:
         allowed = {"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "LC_CTYPE",
                    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
-        cache = Path(get_hermes_home()) / "cache" / "agent-quota"
         loader = _BuildLoader(root/'build_support.py')
         build = loader.load_private()
         digests = [hashlib.sha256(build.MANIFEST).digest(), hashlib.sha256(loader.source).digest()]
@@ -139,7 +144,7 @@ def quota(raw_args=""):
         for _ in range(3):
             with _locked(cache, exclusive=False, wait=lock_wait):
                 if _binary(binary):
-                    result = subprocess.run([binary, lang], env=env, cwd=root, capture_output=True, text=True,
+                    result = subprocess.run([binary, *args], env=env, cwd=root, capture_output=True, text=True,
                                             timeout=build.QUERY_TIMEOUT, check=True).stdout.strip()
                     if result:
                         with suppress(OSError):

@@ -80,6 +80,14 @@ def update_examples(text):
                   lambda m: m[1] + VERSION + '/agent-quota', text)
 
 
+def update_plugin_manifest(text):
+    # Claude Code offers updates only when this version changes; keep it equal to plugin.yaml.
+    updated, count = re.subn(r'("version"\s*:\s*")[^"]*(")', lambda m: m[1] + VERSION + m[2], text, count=1)
+    if count != 1:
+        raise ValueError('Expected one "version" in .claude-plugin/plugin.json')
+    return updated
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -88,3 +96,5 @@ if __name__ == '__main__':
     for name in ('README.md', 'README.en.md'):
         doc = ROOT/name
         doc.write_text(update_examples(doc.read_text(encoding='utf-8')), encoding='utf-8')
+    manifest = ROOT/'.claude-plugin'/'plugin.json'
+    manifest.write_text(update_plugin_manifest(manifest.read_text(encoding='utf-8')), encoding='utf-8')

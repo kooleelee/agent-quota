@@ -1,0 +1,12 @@
+{
+  "name": "agent-quota",
+  "description": "Agent Quota for Claude Code",
+  "owner": {"name": "koolee", "url": "https://github.com/kooleelee"},
+  "plugins": [
+    {
+      "name": "agent-quota",
+      "source": "./",
+      "description": "/acc shows remaining Codex, Claude Code and Antigravity quota on macOS without a model call."
+    }
+  ]
+}

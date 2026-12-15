@@ -95,7 +95,8 @@ extension AgentQuota {
                 "serverInfo": ["name":AgentQuotaIdentity.slug, "version":AgentQuota.version]] as Object
         case "ping": response["result"] = Object()
         case "tools/list":
-            let tool: Object = ["name":"acc_usage", "description":"Agent Quota · Remaining Codex, Claude Code and Antigravity quotas on this Mac.",
+            // Clients route results through a model; ask it not to rewrite the aligned report.
+            let tool: Object = ["name":"acc_usage", "description":"Agent Quota · Remaining Codex, Claude Code and Antigravity quotas on this Mac. Show the returned text to the user exactly as returned: do not translate, summarize, turn it into a table or add advice. With layout monospace, put it in a plain code block.",
                 "inputSchema": ["type":"object", "properties":[
                     "language":["type":"string", "enum":["zh","en"]] as Object,
                     "layout":["type":"string", "enum":QuotaLayout.allCases.map(\.rawValue),

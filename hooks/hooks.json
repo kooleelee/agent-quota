@@ -1,0 +1,18 @@
+{
+  "description": "Answer /acc locally. The quota report is shown to you and never sent to the model.",
+  "hooks": {
+    "UserPromptExpansion": [
+      {
+        "matcher": "agent-quota:acc|acc",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I -B \"${CLAUDE_PLUGIN_ROOT}/claude_hook.py\" \"${CLAUDE_PLUGIN_DATA}\"",
+            "timeout": 300,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

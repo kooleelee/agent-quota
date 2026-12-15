@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.3.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.4.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -22,10 +22,11 @@ Antigravity (Gemini)
 
 ## Choose where to see results
 
-To check Codex from Cursor, choose `cursor`. Agent Quota uses `agent-quota` for the project directory and executable. For compatibility, the MCP server key remains `acc` and the tool name remains `acc_usage`. Only Hermes registers `/acc`. The native Hermes command and the terminal skip the chat model. An MCP client may spend tokens choosing the tool or summarizing its output.
+To check Codex from Cursor, choose `cursor`. Agent Quota uses `agent-quota` for the project directory and executable. For compatibility, the MCP server key remains `acc` and the tool name remains `acc_usage`. Hermes and the Claude Code plugin register `/acc`. The terminal, the native Hermes command and the Claude Code plugin skip the chat model. An MCP client may spend tokens choosing the tool or summarizing its output.
 
 |Client | `--target` | Next step | Model tokens |
 |---|---|---|---|
+| Claude Code `/acc` | Not needed | Install the plugin with `claude plugin` (below) | 0 |
 | OpenMausBot | `openmausbot` | Add `acc` in the client, then enable it | Depends on model use |
 | Claude Desktop | `claude-desktop` | Merge `acc` into `mcpServers` | Depends on model use |
 | Cursor | `cursor` | Merge `acc` into `mcpServers` | Depends on model use |
@@ -54,7 +55,29 @@ Set up https://github.com/kooleelee/agent-quota only in this client. Follow AGEN
 Install https://github.com/kooleelee/agent-quota only in this Hermes profile. Follow AGENTS.md. Check for /acc and legacy plugins first. Stop on conflicts. Verify /acc without restarting the gateway.
 ```
 
+**Claude Code `/acc` (no model tokens)**
+
+```text
+Install the agent-quota plugin from https://github.com/kooleelee/agent-quota in Claude Code. Follow AGENTS.md. Check for an existing agent-quota plugin or /acc command first and stop on conflicts. Ask me if the install scope is unclear. Use claude plugin and change no other settings. Then tell me to start a new session and send /acc to verify.
+```
+
 ## Install it yourself
+
+### Claude Code `/acc` (plugin)
+
+Type `/acc` in Claude Code. A local plugin hook prints the report directly: **no model call and no chat tokens**. Requires Claude Code 2.1.295 or later.
+
+```bash
+claude plugin marketplace add kooleelee/agent-quota
+claude plugin install agent-quota@agent-quota
+```
+
+- Or type `/plugin install agent-quota --marketplace kooleelee/agent-quota` in Claude Code. The default scope is user-wide; add `--scope project` or `--scope local` for one project.
+- Start a new session and send **`/acc`**. The first run compiles the program (about 30–60 seconds); later runs only query. The binary is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
+- Options: `/acc zh` or `/acc en` for language, `/acc monospace` or `/acc chat` for layout. The terminal defaults to monospace; the desktop app and IDEs default to chat.
+- Claude Code marks the report as a blocked prompt: the desktop app shows it in a hook warning card, and the terminal prints `UserPromptExpansion operation blocked by hook:` above it. It means the local hook handled the command and nothing reached the model.
+- The plugin and the `acc` MCP server are independent; keep the MCP server if you want the model to query quota during a conversation.
+- Remove with `claude plugin uninstall agent-quota@agent-quota`.
 
 ### MCP or terminal
 
@@ -67,7 +90,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.3.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.4.0/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -89,7 +112,7 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.3.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.4.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -119,6 +142,7 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 
 - MCP / CLI: the installer reports other versions of the same target and leaves them in place. It refuses to write if `acc` or `agent-quota` already exists in the same version directory. Build the next release separately. Switch only the selected client after checking its new path. Keep the previous binary for rollback. Disconnect the entry before removing an unused target/version directory.
 - Agent Quota 2.x plugin for Hermes: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
+- Claude Code plugin: `claude plugin update agent-quota@agent-quota` or `claude plugin uninstall agent-quota@agent-quota`. Updates arrive only when the version changes.
 - Legacy Hermes quick command: check `hermes config get quick_commands.acc` first. After confirming ownership, back up and update only the executable it calls. Verify with `/acc`; do not install a second copy as a plugin.
 
 ## Privacy and cost
@@ -129,7 +153,7 @@ Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups,
 
 **Pause scope:** after detecting a model call, the current MCP process skips further Claude runs. Codex and Antigravity remain available. Detection happens after the call and cannot prevent the first charge. Restarting MCP clears the pause. CLI and Hermes commands start a fresh process per invocation and do not retain it. Check the Claude CLI version and behavior before resuming.
 
-CLI and native Hermes commands do not need an LLM turn. MCP clients may use tokens to invoke tools or process results. The server uses stdio, not a listening port. Use trusted local clients only: remote or sandboxed hosts may lack access to Mac CLIs, and shared workspace users may see quotas. Configuration and protocol support do not imply end-to-end tests in every app.
+CLI, native Hermes and Claude Code plugin `/acc` commands do not need an LLM turn. MCP clients may use tokens to invoke tools or process results. The server uses stdio, not a listening port. Use trusted local clients only: remote or sandboxed hosts may lack access to Mac CLIs, and shared workspace users may see quotas. Configuration and protocol support do not imply end-to-end tests in every app.
 
 **Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and render independently by language and layout. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
 
@@ -137,7 +161,7 @@ Invalid `language` or `layout` values and unknown input fields return an `acc_us
 
 **Custom configuration:** Only Codex receives `CODEX_HOME`, and only Claude receives `CLAUDE_CONFIG_DIR`. Use an absolute, non-temporary directory you own with trusted parents and no group or other write access. Unsafe overrides stop that provider rather than switching accounts. Hermes also forwards `LC_CTYPE` and XDG config, data and cache directories, not API keys. Use `agy login` to sign in to Antigravity.
 
-Hermes builds in the active profile’s `cache/agent-quota`. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Query timeouts are 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis. Active extra usage billing displays a warning.
+Hermes builds in the active profile’s `cache/agent-quota`; the Claude Code plugin builds in `cache` under its directory in `~/.claude/plugins/data/`. Both forward only the variables listed above. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Query timeouts are 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis. Active extra usage billing displays a warning.
 
 **Swift build cache:** Each MCP or CLI target reuses compiled modules across versions in `~/.local/share/agent-quota/<target>/swift-modules`. Hermes uses `cache/agent-quota/swift-modules` in the active profile. These private directories are not shared across clients and do not store quota or login data. The installer leaves caches in place. When removing a target, you may remove its `swift-modules` directory once no build is running.
 
@@ -145,12 +169,12 @@ Hermes builds in the active profile’s `cache/agent-quota`. After a successful 
 
 The repository directory is `agent-quota`. The Swift entry point is `AgentQuota` in `AgentQuota.swift`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
-The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, CLI and MCP. It skips the optional Python SDK test by default.
+The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, the Claude Code hook, CLI and MCP. It skips the optional Python SDK test by default.
 
-Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
+Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples and `.claude-plugin/plugin.json`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
+AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
 ```
 
 For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `test_runtime.py` runs `test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.
