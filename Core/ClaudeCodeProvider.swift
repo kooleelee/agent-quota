@@ -5,7 +5,7 @@ import os
 /// Fetches Claude Code quota through the official CLI: `claude -p "/usage"` (BL-015).
 ///
 /// Login and token renewal stay entirely with Claude Code: this app never reads credentials, never touches
-/// the Keychain and sends no network request of its own. `/usage` is a local command (0 model turns, 0 tokens).
+/// the Keychain and sends no network request of its own. `/usage` should run locally. Detect unexpected model calls before retrying.
 /// Every run is isolated: no user/project settings (hooks, plugins, permissions), no MCP servers, no tools,
 /// no session persistence, a fixed private empty working directory and the whitelisted environment.
 ///
@@ -65,12 +65,8 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         var inFlight: Task<ProviderSnapshot, Error>?
         var generation: UInt64 = 0
         var pausedAfterModelCall = false
-        /// Callers still waiting for a result (C-04). Counted across generations, so a late release can only keep the
-        /// plan lookup running, never skip it for a caller that still wants it.
+        // A cancelled caller no longer needs a sign-in diagnosis.
         var liveWaiters = 0
-        /// Last plan / login state read, reused when the lookup is skipped, so a caller that joins (or rejoins, e.g. a
-        /// manual refresh replacing the automatic one) at the last moment still gets the plan badge.
-        var lastAuth: ClaudeAuthStatus?
     }
 
     private let timeoutSeconds: TimeInterval
@@ -105,7 +101,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         runState.withLock { $0.pausedAfterModelCall = false }
     }
 
-    /// Single-flight: callers share one in-flight `claude` run (`/usage`, then one local `auth status`). The run is never
+    /// Single-flight: callers share one in-flight `claude` run (`/usage`, optionally `auth status`). The run is never
     /// killed early (only by its timeouts), so Claude Code is never interrupted mid token renewal; a cancelled caller
     /// still returns only after the shared run ends, and then throws `.cancelled` so its result is discarded.
     public func fetch() async throws -> ProviderSnapshot {
@@ -128,7 +124,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             s.liveWaiters += 1
             return newTask
         }
-        // Released exactly once: on cancellation (so the shared run can skip the plan lookup) or when the run ends.
+        // Released exactly once: on cancellation (so the shared run can skip the login check) or when the run ends.
         let released = OSAllocatedUnfairLock(initialState: false)
         let releaseWaiter: @Sendable () -> Void = { [runState] in
             let first = released.withLock { done -> Bool in
@@ -187,32 +183,26 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             throw ProviderError.from(err, provider: .claudeCode, cliNoun: "命令行")
         }
 
-        // Sequential (never concurrent with /usage) so two claude processes never race on token renewal.
-        // Skipped when every caller has already gone (disabled / sleep / lock): nobody will read the plan badge (C-04).
-        let anyoneWaiting = runState.withLock { $0.liveWaiters > 0 }
-        let auth: ClaudeAuthStatus?
-        if anyoneWaiting {
-            auth = await readAuthStatus(
-                executablePath: resolved.executablePath,
-                environment: environment,
-                workingDirectory: workingDirectory
-            )
-            if let auth { runState.withLock { $0.lastAuth = auth } }
-        } else {
-            auth = runState.withLock { $0.lastAuth }
-        }
-
         do {
             return try Self.parseUsageCommandOutput(
                 stdout: usage.stdout,
                 stderr: usage.stderr,
                 exitCode: usage.exitCode,
-                authStatus: auth,
+                authStatus: nil,
                 stderrTruncated: usage.stderrTruncated
             )
         } catch is ModelCallDetected {
             runState.withLock { $0.pausedAfterModelCall = true }
             throw Self.modelCallPausedError()
+        } catch let error as ProviderError where error.kind == .processFailed {
+            // Only ambiguous CLI failures need a second process. Never overlap token renewal.
+            guard runState.withLock({ $0.liveWaiters > 0 }),
+                  let auth = await readAuthStatus(executablePath: resolved.executablePath,
+                                                  environment: environment,
+                                                  workingDirectory: workingDirectory),
+                  auth.loggedIn == false else { throw error }
+            throw ProviderError(provider: .claudeCode, kind: .authRequired,
+                userMessage: "Claude Code 未登录，请在终端运行 \(ProviderID.claudeCode.loginHint) 登录")
         }
     }
 
@@ -245,7 +235,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         return resolved
     }
 
-    /// Plan badge and login state only; any failure is non-fatal. Output (which includes the account email) is
+    /// Login diagnosis only; any failure is non-fatal. Output (which includes the account email) is
     /// decoded into a few fields and never logged or surfaced.
     private func readAuthStatus(
         executablePath: String,
@@ -309,13 +299,9 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         now: Date = Date(),
         stderrTruncated: Bool = false
     ) throws -> ProviderSnapshot {
-        let dto = decodeLastJSONObject(ClaudeCLIResultDTO.self, from: stdout)
-        if let dto {
-            let wentToModel = (dto.numTurns ?? 0) > 0
-                || (dto.totalCostUsd ?? 0) > 0
-                || (dto.localCommand.map { $0 != "usage" } ?? false)
-            if wentToModel { throw ModelCallDetected() }
-        }
+        // A later JSON status line must never hide evidence of a model call.
+        let dto = decodeLastJSONObject(ClaudeCLIResultDTO.self, from: stdout, prioritizing: \.modelCallDetected)
+        if dto?.modelCallDetected == true { throw ModelCallDetected() }
 
         let text = dto?.result ?? ""
         let loginExpiresAt = dto?.credentialExpiresAt.flatMap(QuotaWindow.parseISO8601)
@@ -636,17 +622,22 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         return out
     }
 
-    /// Decodes the whole output, or else its last line that decodes (tolerates leading warning lines).
-    private static func decodeLastJSONObject<T: Decodable>(_ type: T.Type, from data: Data) -> T? {
+    /// Decodes the whole output, or the last decodable line unless another line takes priority.
+    private static func decodeLastJSONObject<T: Decodable>(
+        _ type: T.Type, from data: Data, prioritizing: ((T) -> Bool)? = nil
+    ) -> T? {
         let decoder = JSONDecoder()
         if let whole = try? decoder.decode(T.self, from: data) { return whole }
         guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var last: T?
         for line in text.split(whereSeparator: \.isNewline).reversed() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("{"), let lineData = trimmed.data(using: .utf8) else { continue }
-            if let decoded = try? decoder.decode(T.self, from: lineData) { return decoded }
+            guard let decoded = try? decoder.decode(T.self, from: lineData) else { continue }
+            if prioritizing?(decoded) ?? true { return decoded }
+            if last == nil { last = decoded }
         }
-        return nil
+        return last
     }
 }
 
@@ -666,21 +657,38 @@ private struct ClaudeAuthStatusDTO: Decodable {
 }
 
 private struct ClaudeCLIResultDTO: Decodable {
-    let type: String?
     let isError: Bool?
     let result: String?
-    let numTurns: Int?
-    let totalCostUsd: Double?
-    let localCommand: String?
+    let modelCallDetected: Bool
     let credentialExpiresAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case type
         case isError = "is_error"
         case result
         case numTurns = "num_turns"
         case totalCostUsd = "total_cost_usd"
         case localCommand = "local_command"
         case credentialExpiresAt = "credential_expires_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        // A changed result shape must not hide a positive turn or cost signal.
+        func positive(_ key: CodingKeys) -> Bool {
+            if let value = try? fields.decode(Double.self, forKey: key) { return value > 0 }
+            guard let raw = try? fields.decode(String.self, forKey: key), let value = Double(raw) else { return false }
+            return value > 0
+        }
+        let command = try? fields.decode(String.self, forKey: .localCommand)
+        modelCallDetected = positive(.numTurns) || positive(.totalCostUsd) || (command != nil && command != "usage")
+        if modelCallDetected {
+            isError = nil
+            result = nil
+            credentialExpiresAt = nil
+        } else {
+            isError = try fields.decodeIfPresent(Bool.self, forKey: .isError)
+            result = try fields.decodeIfPresent(String.self, forKey: .result)
+            credentialExpiresAt = try fields.decodeIfPresent(String.self, forKey: .credentialExpiresAt)
+        }
     }
 }

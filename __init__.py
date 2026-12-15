@@ -1,21 +1,44 @@
 """Agent Quota · Hermes adapter: no model tools, network clients or background jobs."""
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 
+def _language(preference):
+    """Mirror Format.swift, including neutral locales and the first macOS preference."""
+    def choices():
+        yield preference
+        for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LANG'):
+            yield os.environ.get(key)
+        if sys.platform == 'darwin':
+            try:
+                result = subprocess.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
+                                        capture_output=True, text=True, timeout=2, check=True)
+                first = result.stdout.strip().lstrip('(').strip().split(',', 1)[0]
+                yield first.rstrip(')').strip().strip('"')
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                pass
+
+    for choice in choices():
+        code = re.split(r'[_\-.@:]', str(choice or '').strip().lower(), maxsplit=1)[0]
+        if re.fullmatch('[a-z]{2,3}', code) and code != 'und':
+            return 'zh' if code in ('zh', 'zho', 'cmn', 'yue') else 'en'
+    return 'en'
+
+
 def quota(raw_args=""):
     from hermes_cli.config import load_config
-    lang = str((load_config().get("display") or {}).get("language") or "").strip().lower()
-    chinese = (lang or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANGUAGE") or os.environ.get("LANG", "")).lower().startswith("zh")
+    lang = _language((load_config().get("display") or {}).get("language"))
+    chinese = lang == 'zh'
     if sys.platform != "darwin":
         return "Agent Quota requires macOS and Swift 6." if not chinese else "Agent Quota 需要 macOS 和 Swift 6。"
     from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
-    sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "ACC.swift"]
+    sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "AgentQuota.swift"]
     try:
         allowed = {"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
@@ -25,9 +48,9 @@ def quota(raw_args=""):
         binary = cache / key
         if not binary.exists():
             with tempfile.TemporaryDirectory(dir=cache) as temp:
-                target = Path(temp) / "acc"
+                target = Path(temp) / "agent-quota"
                 subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", *sources, "-o", target],
-                               env=env, cwd=root, capture_output=True, check=True, timeout=90)
+                               env=env, cwd=root, capture_output=True, check=True, timeout=150)
                 os.replace(target, binary)
         return subprocess.run([binary, lang], env=env, cwd=root, capture_output=True, text=True,
                               timeout=28, check=True).stdout.strip()
@@ -45,4 +68,4 @@ def register(ctx):
     if any(str(name).lower().lstrip("/") == "acc" for name in existing) or (Path(get_hermes_home()) / "plugins" / "hermes-acc").exists():
         logging.getLogger(__name__).warning("Agent Quota: /acc or legacy installation detected; skipping registration. No migration performed.")
         return
-    ctx.register_command("acc", quota, description="剩余额度 / Remaining quota")
+    ctx.register_command("acc", quota, description="Agent Quota · 剩余额度 / Remaining quota")

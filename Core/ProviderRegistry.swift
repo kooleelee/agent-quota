@@ -1,13 +1,16 @@
 import Foundation
 
-/// V-08：内置数据源的唯一登记处。应用与 `--probe` 都从这里取同一份、同一顺序的服务列表；
-/// 新增一个数据源时只需在 `ProviderID` 与这里各加一处。
 public enum ProviderRegistry {
-    public static func makeDefaultProviders() -> [any UsageProvider] {
-        [
-            CodexProvider(),
-            ClaudeCodeProvider(),
-            AntigravityProvider(),
-        ]
+    public static func makeDefaultProviders(version: String) -> [any UsageProvider] {
+        #if QUOTA_FIXTURES
+        // Only test builds resolve siblings of the test executable, never the host CLIs.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        return [CodexProvider(testExecutablePath: directory.appendingPathComponent("codex").path),
+                ClaudeCodeProvider(testExecutablePath: directory.appendingPathComponent("claude").path),
+                AntigravityProvider(testExecutablePath: directory.appendingPathComponent("agy").path)]
+        #else
+        return [CodexProvider(timeoutSeconds: 20, clientVersion: version),
+                ClaudeCodeProvider(timeoutSeconds: 14), AntigravityProvider(timeoutSeconds: 22)]
+        #endif
     }
 }

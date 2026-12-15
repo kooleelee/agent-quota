@@ -208,7 +208,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             JSONRPCInitializeRequest(
                 id: 1,
                 params: .init(
-                    clientInfo: .init(name: "acc-usage-monitor", version: clientVersion),
+                    clientInfo: .init(name: AgentQuotaIdentity.slug, version: clientVersion),
                     capabilities: .init()
                 )
             )

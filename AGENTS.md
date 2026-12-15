@@ -21,4 +21,4 @@ Report build, connection and query separately. For MCP, distinguish **added**, *
 
 ## For contributors / 贡献者
 
-For changes to installation behavior, run `ACC_BUILD_TEST=1 python3 -B -m unittest test_install` in a scratch environment. This is not a user installation step.
+For changes to installation behavior, run `AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install` in a scratch environment. This is not a user installation step.

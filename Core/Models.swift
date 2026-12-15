@@ -542,27 +542,11 @@ public struct CachedUsageData: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - App Identity
+// MARK: - Agent Quota identity
 
-/// ARCH-2：应用 ID 只在这里定义一次（须与 `Resources/Info.plist` 的 `CFBundleIdentifier` 一致，有测试守护）。
-/// fork 后想改 ID 时改这里和 Info.plist 两处即可；注意改 ID 会让已有用户的设置与缓存失效
-/// （BL-021 改名时用 `AppPreferences.migrateLegacyPreferences` 搬运了设置）。
-public enum AppIdentity {
-    public static let defaultBundleIdentifier = "com.koolee.accusagemonitor"
-    /// BL-021：改名前（v1.5.1 及更早）的应用 ID，只用于一次性设置搬家与 v1.1.0 开机自启残留清理。
-    public static let legacyBundleIdentifier = "com.koolee.usagemonitor"
-    /// 改名前的可执行文件名：v1.1.0 登记的开机自启指向 `…/Contents/MacOS/UsageMonitor`，不是改名后的 `ACCUsageMonitor`。
-    public static let legacyExecutableName = "UsageMonitor"
-
-    /// F-03：`~/Library/LaunchAgents` 里的 plist 是否正是 v1.1.0「开机自启」登记的那一份（标签是旧应用 ID、
-    /// 只运行旧可执行文件）。BL-021 改名时这里曾被误改成新程序名，导致残留永远匹配不上。
-    public static func isLegacyLaunchAgent(_ plist: [String: Any]) -> Bool {
-        guard (plist["Label"] as? String) == legacyBundleIdentifier,
-              let args = plist["ProgramArguments"] as? [String],
-              args.count == 1
-        else { return false }
-        return args[0].hasSuffix("/Contents/MacOS/\(legacyExecutableName)")
-    }
+public enum AgentQuotaIdentity {
+    public static let slug = "agent-quota"
+    public static let defaultBundleIdentifier = "com.koolee." + slug
 }
 
 // MARK: - Widget Preferences Types
@@ -601,7 +585,7 @@ public enum Sanitizer {
     /// Validates a reverse-DNS bundle identifier for safe directory, plist, and launchd label use (R4-18).
     public static func validatedBundleIdentifier(
         _ raw: String? = Bundle.main.bundleIdentifier,
-        fallback: String = AppIdentity.defaultBundleIdentifier
+        fallback: String = AgentQuotaIdentity.defaultBundleIdentifier
     ) -> String {
         guard let candidate = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !candidate.isEmpty,

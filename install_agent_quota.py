@@ -1,4 +1,4 @@
-"""Build a single private CLI/MCP target. Never edit client settings or run an agent."""
+"""Agent Quota: build a single private CLI/MCP target. Never edit client settings or run an agent."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = '2.0.1'
+VERSION = '2.0.2'
 TARGETS = ('openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes')
 ROOT = Path(__file__).resolve().parent
 
@@ -19,13 +19,35 @@ def plan(target, binary):
         return 'Hermes only / 仅 Hermes: check /acc for conflicts first. No changes made.\nhermes plugins install kooleelee/agent-quota --enable'
     if target == 'cli':
         return shlex.quote(str(binary))
-    entry = {'command':str(binary), 'args':['--mcp']}
+    args = ['--mcp', '--layout', 'monospace'] if target == 'openmausbot' else ['--mcp']
+    entry = {'command':str(binary), 'args':args}
     if target == 'vscode':
         return json.dumps({'servers':{'acc':dict(entry,type='stdio')}},ensure_ascii=False)
     if target in ('codex','claude-code'):
         cmd = ['codex','mcp','add','acc'] if target == 'codex' else ['claude','mcp','add','--scope','user','acc']
         return shlex.join(cmd + ['--',str(binary),'--mcp'])
     return json.dumps({'mcpServers':{'acc':entry}},ensure_ascii=False)
+
+
+def warn_previous(binary):
+    # Only inspect this target's versioned installs. Never follow directory links.
+    target = binary.parent.parent
+    folder = Path.home()
+    for segment in target.relative_to(folder).parts:
+        folder = folder / segment
+        if folder.is_symlink() or not folder.is_dir():
+            return
+    for version in sorted(target.iterdir()):
+        parts = version.name.split('.')
+        if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
+            continue
+        if version == binary.parent or version.is_symlink() or not version.is_dir():
+            continue
+        for name in ('acc', 'agent-quota'):
+            old = version / name
+            if os.path.lexists(old):
+                print('Other version retained; do not register twice / 保留已有版本，请勿重复注册: '+str(old),
+                      file=sys.stderr)
 
 
 def install(binary):
@@ -39,16 +61,20 @@ def install(binary):
         info = folder.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise SystemExit('Refusing linked, unowned or shared directory / 拒绝链接或不安全目录: '+str(folder))
+    # Do not add a second executable beside an existing installation of this version.
+    previous = binary.with_name('acc')
+    if os.path.lexists(previous):
+        raise SystemExit('Existing Agent Quota installation / 已有安装，未更改: '+str(previous))
     if os.path.lexists(binary):
         raise SystemExit('Already exists; not replaced / 已存在，未覆盖: '+str(binary))
     with tempfile.TemporaryDirectory(dir=binary.parent, prefix='.build-') as stage:
         tmp = Path(stage)
-        sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/name for name in ('Format.swift','MCP.swift','ACC.swift')]
+        sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/name for name in ('Format.swift','MCP.swift','AgentQuota.swift')]
         env = {'PATH':'/usr/bin:/bin','HOME':str(home),'TMPDIR':stage,'CLANG_MODULE_CACHE_PATH':str(tmp/'modules')}
-        subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-module-cache-path',tmp/'modules',*sources,'-o',tmp/'acc'],
+        subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-module-cache-path',tmp/'modules',*sources,'-o',tmp/'agent-quota'],
                        check=True, cwd=ROOT, env=env, timeout=150)
-        (tmp/'acc').chmod(0o700)
-        os.link(tmp/'acc',binary)  # atomic publication, never replace a racing writer
+        (tmp/'agent-quota').chmod(0o700)
+        os.link(tmp/'agent-quota',binary)  # atomic publication, never replace a racing writer
 
 
 def main():
@@ -60,7 +86,9 @@ def main():
     if len(args.target) != 1:
         parser.error('Choose one target / 只允许一个目标')
     target = args.target[0]
-    binary = Path.home()/'.local'/'share'/'agent-quota'/target/VERSION/'acc'
+    binary = Path.home()/'.local'/'share'/'agent-quota'/target/VERSION/'agent-quota'
+    if target != 'hermes':
+        warn_previous(binary)
     if args.dry_run:
         print('Preview only / 仅预览: '+target, file=sys.stderr)
     elif target != 'hermes':
@@ -70,7 +98,7 @@ def main():
         print('After installation only / 以下操作仅适用于正式安装后：', file=sys.stderr)
     if target == 'cli':
         print('Optional shell shortcut / 可选终端别名（仅当前会话）：', file=sys.stderr)
-        print('alias acc=' + shlex.quote(shlex.quote(str(binary))), file=sys.stderr)
+        print('alias agent-quota=' + shlex.quote(shlex.quote(str(binary))), file=sys.stderr)
     elif target in ('codex', 'claude-code'):
         print(f'Review before running in {target}. / 请核对目标和作用范围，再决定是否执行下方命令。', file=sys.stderr)
     elif target != 'hermes':

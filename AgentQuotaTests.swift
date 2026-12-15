@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-@main struct Test {
+@main struct AgentQuotaTests {
  static func claudeUsage() {
     let iso = ISO8601DateFormatter()
     let now = iso.date(from: "2026-12-14T19:08:00-08:00")!
@@ -29,7 +29,18 @@ import CoreText
     print("OK: Claude legacy and 2.1.345, progress, scopes, time zones and missing/invalid resets")
  }
  static func main() {
+    precondition(Sanitizer.validatedBundleIdentifier(nil) == "com.koolee.agent-quota")
     claudeUsage()
+    for (minutes, label, expected) in [(1440,"每日","𝟷𝚍"),(20160,"14天","𝟷𝟺𝚍"),(45,"45分钟","𝟺𝟻𝚖"),(720,"12小时","𝟷𝟸𝚑")] {
+        let w = QuotaWindow(id:"x", label:label, shortLabel:label, remainingFraction:0.5,
+                            resetState:.unknown, windowMinutes:minutes)
+        for terminal in [true,false] {
+            let row = render(w, english:true, terminal:terminal)
+            guard row.hasPrefix(expected + " "), !row.contains(label) else { print("FAIL:",row); exit(1) }
+        }
+    }
+    let scoped = ClaudeCodeProvider.parseUsageText("Current week (Sonnet only): 2% used").windows[0]
+    precondition(render(scoped, english:true).hasPrefix("Sonnet\n𝟽𝚍 "))
     precondition(!useEnglish("zh-Hans", ["LANG":"en_US.UTF-8"], ["en"]))
     precondition(useEnglish("en", ["LANG":"zh_CN"], ["zh"]))
     precondition(!useEnglish(nil, ["LC_MESSAGES":"zh_TW.UTF-8", "LANG":"en"], []))
@@ -46,6 +57,15 @@ import CoreText
     let rows = (0...100).flatMap { n in
         [render(window(n,false)), render(window(n,true)), render(window(n,false,.unknown),english:true)]
     } + [render(window(100,false,.untouched)), render(window(0,true,.scheduled(now.addingTimeInterval(-1))))]
+    for n in 0...100 {
+        for weekly in [false, true] {
+            let line = render(window(n,weekly), terminal:true)
+            precondition(line.prefix { $0 != "%" }.count == 15)
+            precondition(line.prefix { $0 != "·" }.count == 17)
+            precondition(line.allSatisfy { !$0.isWhitespace || $0 == " " })
+        }
+    }
+    print("OK: monospace 0...100%, both windows: percent column 16, reset column 20")
     for english in [false, true] {
         let title = quotaHeading(english: english)
         let words = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
