@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.1` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -82,7 +82,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.5.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.5.1/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -104,7 +104,7 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.1/agent-quota"'
 agent-quota --version
 ```
 
@@ -112,13 +112,13 @@ agent-quota --version
 
 ### Hermes only
 
-When the profile has no `/acc` quick command, install the native plugin (no `--ref`: a pinned install never auto-updates):
+Requires Hermes 0.21.6 or later. When the profile has no `/acc` quick command, install the native plugin (no `--ref`: a pinned install never auto-updates):
 
 ```bash
 hermes plugins install kooleelee/agent-quota --enable
 ```
 
-Reopen Hermes and send **`/acc`**. The first request compiles and caches the executable. Hermes then updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`. A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration. For WhatsApp or Telegram, use the Mac and profile running the gateway. If the command is unknown, the admin can restart when idle. Never interrupt active work.
+Reopen Hermes and send **`/acc`**. The first request compiles and caches the executable. Hermes then updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`. Agent Quota is also listed in the Hermes plugin catalog: `hermes plugins install agent-quota` installs the reviewed version, which updates when the catalog entry is bumped. A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration. For WhatsApp or Telegram, use the Mac and profile running the gateway. If the command is unknown, the admin can restart when idle. Never interrupt active work.
 
 ## Reading the output
 
@@ -141,6 +141,8 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 ## Privacy and cost
 
 Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule. Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access. Claude may show a cached result up to an hour old or round usage below 1% down to zero. If a future CLI sends `/usage` to a model, one query may incur costs; stop retrying if warned.
+
+Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (`defaults read -g AppleLanguages`). Child processes receive only home, user, temporary-directory, locale, `PATH`, proxy and CLI configuration-directory variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_*`).
 
 Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups, 8 windows per group). Group names appear only when there is more than one group. Names that coincide after sanitization and truncation are numbered in order. Window lengths are not inferred from group or model names.
 
