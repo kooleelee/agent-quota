@@ -14,6 +14,13 @@ func useEnglish(_ preference: String?, _ env: [String:String] = ProcessInfo.proc
     return true
 }
 
+// Legacy Hermes quick commands pass display.language: empty, "auto" or a BCP-47 tag such as
+// zh-CN or pt-BR. Accept those as a preference; anything else is a usage error, not a query.
+func isLanguagePreference(_ value: String) -> Bool {
+    value.isEmpty || value.lowercased() == "auto"
+        || value.range(of: "^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$", options: .regularExpression) != nil
+}
+
 // A single Unicode family for all bar cells. Padding depends on layout.
 private func gauge(_ percent: Int) -> String {
     let levels = Array("⣀⣄⣤⣦⣶⣷⣿")

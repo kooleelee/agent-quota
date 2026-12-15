@@ -249,7 +249,120 @@ class InstallTests(unittest.TestCase):
         self.assertIn('agent-quota [zh | en',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)
         self.assertFalse((self.dest/'hermes').exists())
-        self.assertNotEqual(self.invoke('--target','openmausbot').returncode,0)
+        # Installing the same version again reuses the program and prints the same entry.
+        before = binary.stat()
+        again = self.invoke('--target','openmausbot')
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn('Already built', again.stderr)
+        self.assertEqual(json.loads(again.stdout), json.loads(p.stdout))
+        self.assertTrue(os.path.samestat(before, binary.stat()))
+        # A real current program is recognized and left alone.
+        legacy = self.home/'.hermes'/'bin'/'agent-quota'
+        legacy.parent.mkdir(mode=0o700)
+        legacy.write_bytes(binary.read_bytes()); legacy.chmod(0o700)
+        p = self.invoke('--update-binary', str(legacy))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f'Already {VERSION}', p.stderr)
+        self.assertEqual(sorted(x.name for x in legacy.parent.iterdir()), ['agent-quota'])
+        legacy.unlink(); legacy.parent.rmdir()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS installer")
+class UpdateBinaryTests(unittest.TestCase):
+    """In-place update of a legacy program, with version checks and the compiler stubbed."""
+    OLD = b'\xcf\xfa\xed\xfe old Agent Quota'
+    NEW = b'\xcf\xfa\xed\xfe new Agent Quota'
+
+    def setUp(self):
+        import importlib.util
+        from unittest.mock import patch
+        temp = tempfile.TemporaryDirectory(prefix='agent quota ')
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.home.chmod(0o700)
+        override = patch.dict(os.environ, {'HOME': str(self.home)})
+        override.start(); self.addCleanup(override.stop)
+        spec = importlib.util.spec_from_file_location('installer_under_test', ROOT/'install_agent_quota.py')
+        self.installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.installer)
+        self.program = self.home/'.hermes'/'bin'/'agent-quota'
+        self.program.parent.mkdir(parents=True, mode=0o700)
+        (self.home/'.hermes').chmod(0o700)
+        self.program.write_bytes(self.OLD); self.program.chmod(0o700)
+        self.built = self.home/'.local/share/agent-quota/cli'/VERSION/'agent-quota'
+        self.installs = []
+
+    def fake_install(self, binary):
+        self.installs.append(binary)
+        binary.parent.mkdir(parents=True, mode=0o700)
+        binary.write_bytes(self.NEW); binary.chmod(0o700)
+
+    def versions(self, after_update=VERSION):
+        return lambda path: {self.OLD: '2.0.1', self.NEW: after_update}.get(Path(path).read_bytes())
+
+    def update(self, path=None, dry_run=False, after_update=VERSION):
+        from unittest.mock import patch
+        with patch.object(self.installer, 'install', self.fake_install), \
+             patch.object(self.installer, 'program_version', side_effect=self.versions(after_update)):
+            self.installer.update_binary(path or self.program, dry_run=dry_run)
+
+    def test_updates_in_place_with_backup(self):
+        self.update()
+        backup = self.program.with_name('agent-quota.v2.0.1')
+        self.assertEqual((self.program.read_bytes(), backup.read_bytes()), (self.NEW, self.OLD))
+        self.assertEqual(self.program.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.installs, [self.built])
+        self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()),
+                         ['agent-quota', 'agent-quota.v2.0.1'])
+        self.update()  # Now current: nothing changes and no second backup.
+        self.assertEqual(self.installs, [self.built])
+
+    def test_reuses_existing_build(self):
+        self.fake_install(self.built)
+        self.installs.clear()
+        self.update()
+        self.assertEqual(self.installs, [])
+        self.assertEqual(self.program.read_bytes(), self.NEW)
+
+    def test_failed_check_restores(self):
+        with self.assertRaises(SystemExit):
+            self.update(after_update='0.0.0')
+        self.assertEqual(self.program.read_bytes(), self.OLD)
+        self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()), ['agent-quota'])
+
+    def test_dry_run_changes_nothing(self):
+        self.update(dry_run=True)
+        self.assertEqual((self.program.read_bytes(), self.installs), (self.OLD, []))
+        self.assertFalse((self.home/'.local').exists())
+
+    def test_refusals(self):
+        backup = self.program.with_name('agent-quota.v2.0.1')
+        backup.write_bytes(b'other')
+        with self.assertRaises(SystemExit):
+            self.update()
+        backup.unlink()
+        link = self.program.with_name('link'); link.symlink_to(self.program)
+        managed = self.home/'.local/share/agent-quota/cli/2.0.1/agent-quota'
+        managed.parent.mkdir(parents=True); managed.write_bytes(self.OLD); managed.chmod(0o700)
+        outside = Path(tempfile.gettempdir())/'agent-quota-outside'
+        for path in (Path('relative/agent-quota'), link, managed, outside, self.home/'missing'):
+            with self.assertRaises(SystemExit, msg=str(path)):
+                self.update(path)
+        self.program.chmod(0o720)
+        with self.assertRaises(SystemExit):
+            self.update()
+        self.program.chmod(0o700)
+        self.assertEqual((self.program.read_bytes(), self.installs), (self.OLD, []))
+
+    def test_never_runs_unmarked_files(self):
+        marker = self.home/'ran'
+        script = self.program.with_name('script')
+        for body in (f'#!/bin/sh\ntouch {marker}\necho Agent Quota 9.9.9\n', '\xcf\xfa\xed\xfe no marker'):
+            script.write_text(body); script.chmod(0o700)
+            self.assertIsNone(self.installer.program_version(script))
+            with self.assertRaises(SystemExit):
+                self.installer.update_binary(script, dry_run=False)
+        self.assertFalse(marker.exists())
 
 
 if __name__ == '__main__':

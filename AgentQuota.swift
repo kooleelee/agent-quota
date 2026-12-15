@@ -32,9 +32,9 @@ import Foundation
         case "--help", "-h":
             guard layout == nil else { invalid() }
             print(usage)
-        case nil, "zh", "en":
+        case let preference where preference.map(isLanguagePreference) ?? true:
             let selected = layout ?? (isatty(STDOUT_FILENO) == 1 ? .monospace : .chat)
-            print(renderReport(await fetchReport(), english: useEnglish(args.first), layout: selected))
+            print(renderReport(await fetchReport(), english: useEnglish(preference), layout: selected))
         default: invalid()
         }
     }

@@ -1,8 +1,10 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.4.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
+
+> **For AI agents:** before installing or updating, read [AGENTS.md](AGENTS.md) in this repository and follow it.
 
 ```text
 Remaining          Resets in
@@ -19,6 +21,16 @@ Antigravity (Gemini)
 𝟻𝚑 ⣿⣿⣿⣿⣿⣿⣦⣀  𝟾𝟸% · 𝟶𝟷𝚑 𝟹𝟶𝚖
 𝟽𝚍 ⣿⣿⣿⣿⣿⣶⣀⣀  𝟽𝟶% · 𝟶𝟻𝚍 𝟶𝟽𝚑
 ```
+
+## Install or update
+
+Tell the agent you use (Hermes, Claude Code, OpenMausBot, Cursor and others):
+
+```text
+Install this: https://github.com/kooleelee/agent-quota
+```
+
+If it is already installed, the same sentence updates it. Following [AGENTS.md](AGENTS.md), the agent decides between a new install and an update and picks the right method. It changes only Agent Quota's own entry and keeps the previous version for rollback. To do it by hand, see *Install it yourself* below.
 
 ## Choose where to see results
 
@@ -37,29 +49,9 @@ To check Codex from Cursor, choose `cursor`. Agent Quota uses `agent-quota` for 
 | Terminal | `cli` | Run the printed executable path | 0 |
 | Hermes | `hermes` | Prints native plugin instructions only; no changes | 0 |
 
-Claude Code uses `--scope local`. Run the printed command in the intended project, not in this checkout unless it is your target. Check the scope first for clients such as Codex that may use user-wide settings.
+In Claude Code prefer the plugin (no model tokens). Use the `claude-code` target only if you want the model to query through MCP; its printed command uses `--scope local` and runs in the intended project. Clients such as Codex may use user-wide settings.
 
 Requires macOS 14+, Swift 6 (`xcode-select --install` if needed) and a signed-in CLI for each service you want: `codex`, `claude` or `agy`. Agent Quota runs independently; no separate desktop app is required.
-
-## Ask your agent to install it
-
-**Local MCP client (OpenMausBot, Cursor, Claude Desktop and others)**
-
-```text
-Set up https://github.com/kooleelee/agent-quota only in this client. Follow AGENTS.md. Check for acc before cloning or building. Stop and ask if the target is unclear or acc exists. Preview with --dry-run, then build. Use this client's MCP settings with my approval, or return the configuration for manual setup. Report whether acc is added, enabled and verified via acc_usage.
-```
-
-**Hermes**
-
-```text
-Install https://github.com/kooleelee/agent-quota only in this Hermes profile. Follow AGENTS.md. Check for /acc and legacy plugins first. Stop on conflicts. Verify /acc without restarting the gateway.
-```
-
-**Claude Code `/acc` (no model tokens)**
-
-```text
-Install the agent-quota plugin from https://github.com/kooleelee/agent-quota in Claude Code. Follow AGENTS.md. Check for an existing agent-quota plugin or /acc command first and stop on conflicts. Ask me if the install scope is unclear. Use claude plugin and change no other settings. Then tell me to start a new session and send /acc to verify.
-```
 
 ## Install it yourself
 
@@ -90,7 +82,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.4.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.5.0/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -112,7 +104,7 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.4.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -120,13 +112,13 @@ agent-quota --version
 
 ### Hermes only
 
-Only when the requested target is Hermes and the intended profile has no legacy plugin or `/acc` quick command:
+When the profile has no `/acc` quick command, install the native plugin (no `--ref`: a pinned install never auto-updates):
 
 ```bash
 hermes plugins install kooleelee/agent-quota --enable
 ```
 
-Reopen Hermes and send **`/acc`**. The first request compiles and caches the executable. A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration. For WhatsApp or Telegram, use the Mac and profile running the gateway. If the command is unknown, the admin can restart when idle. Never interrupt active work.
+Reopen Hermes and send **`/acc`**. The first request compiles and caches the executable. Hermes then updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`. A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration. For WhatsApp or Telegram, use the Mac and profile running the gateway. If the command is unknown, the admin can restart when idle. Never interrupt active work.
 
 ## Reading the output
 
@@ -135,6 +127,7 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 - When no reset time is available, `𝙵𝚞𝚕𝚕` indicates a full quota and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗` means the reset time is unknown, not the remaining percentage. A valid countdown still appears at 100%.
 - Terminal and chat output use different spacing. Both languages use `𝙵𝚞𝚕𝚕` and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`. When a reset is due, the label is `𝙽𝚘𝚠` in English or `即将刷新` in Chinese. Alignment depends on the client and its support for Braille and mathematical monospace glyphs.
 - Automatic selection checks Hermes display settings, process locale, then macOS preferences. Non-Chinese or unknown defaults to English. Gateways use the host's settings, not your phone's.
+- For legacy Hermes quick commands, a single terminal language argument may also be empty, `auto` or a BCP-47 tag such as `zh-CN` or `pt-BR`; non-Chinese shows English.
 
 ## Migration and removal
 
@@ -143,7 +136,7 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 - MCP / CLI: the installer reports other versions of the same target and leaves them in place. It refuses to write if `acc` or `agent-quota` already exists in the same version directory. Build the next release separately. Switch only the selected client after checking its new path. Keep the previous binary for rollback. Disconnect the entry before removing an unused target/version directory.
 - Agent Quota 2.x plugin for Hermes: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
 - Claude Code plugin: `claude plugin update agent-quota@agent-quota` or `claude plugin uninstall agent-quota@agent-quota`. Updates arrive only when the version changes.
-- Legacy Hermes quick command: check `hermes config get quick_commands.acc` first. After confirming ownership, back up and update only the executable it calls. Verify with `/acc`; do not install a second copy as a plugin.
+- Legacy Hermes quick command: find the program it runs with `hermes config get quick_commands.acc`, then run `bash install.command --update-binary <program path>` in the checkout. The installer confirms it is Agent Quota, replaces it in place and keeps `<program path>.v<old version>`; it prints the rollback command. Do not install a second copy as a plugin.
 
 ## Privacy and cost
 

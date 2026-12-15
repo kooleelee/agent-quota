@@ -229,6 +229,12 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         self.assertIn('\u00a0', self.invoke('en').stdout)
         self.assertIn('剩余额度', self.invoke('zh','--layout','chat').stdout)
         self.assertIn('Remaining          Resets in', self.invoke('--layout','monospace').stdout)
+        # Legacy Hermes quick commands pass display.language, which may be empty, auto or a BCP-47 tag.
+        self.assertIn('剩余额度', self.invoke('zh-CN').stdout)
+        for legacy in ('', 'auto', 'pt-BR'):
+            p = self.invoke(legacy)
+            self.assertEqual(p.returncode, 0, (legacy, p.stderr))
+            self.assertIn('Codex', p.stdout, legacy)
 
     def test_isolated_config(self):
         paths = {name:self.folder/name for name in ['CLAUDE_CONFIG_DIR','CODEX_HOME']}

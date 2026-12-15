@@ -58,7 +58,13 @@ import CoreText
     precondition(!useEnglish("auto", ["LANG":"C.UTF-8"], ["zh-Hans-CN"]))
     precondition(useEnglish(nil, [:], []))
     precondition(useEnglish(nil, [:], ["fr-FR", "zh"]))
-    print("OK: preference, environment, macOS and English fallback")
+    for accepted in ["", "auto", "AUTO", "zh", "en", "zh-CN", "zh_Hans_CN", "pt-BR", "yue"] {
+        precondition(isLanguagePreference(accepted), accepted)
+    }
+    for refused in ["oops", "-v", "--mcp", "z", "zh-", "zh CN", "../zh", "zh-toolongsubtag"] {
+        precondition(!isLanguagePreference(refused), refused)
+    }
+    print("OK: preference, environment, macOS, English fallback and legacy language arguments")
     let now = Date()
     func window(_ n: Int, _ weekly: Bool, _ state: QuotaResetState? = nil) -> QuotaWindow {
         QuotaWindow(period: weekly ? .days(7) : .hours(5), remainingFraction: Double(n)/100,

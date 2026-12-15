@@ -1,8 +1,10 @@
 """Agent Quota: build a single private CLI/MCP target. Never edit client settings or run an agent."""
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import runpy
 import stat
@@ -110,10 +112,116 @@ def build_binary(binary):
         os.link(target, binary)  # Atomic publication; never replace a racing writer.
 
 
+MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')  # 64-bit Mach-O, universal binary
+
+
+def _semver(text):
+    return tuple(int(part) for part in text.split('.'))
+
+
+def program_version(path):
+    """Agent Quota version of an executable, or None. Never run a file without our marker."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    if not data.startswith(MACHO) or b'Agent Quota' not in data:
+        return None
+    try:
+        out = subprocess.run([str(path), '--version'], capture_output=True, text=True, timeout=10,
+                             env={'PATH': '/usr/bin:/bin', 'HOME': str(Path.home())}, cwd='/').stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.fullmatch(r'Agent Quota ([0-9]+\.[0-9]+\.[0-9]+)', out.strip())
+    return match[1] if match else None
+
+
+def already_built(binary):
+    """This version's own program is already in place: reuse it, so a repeated install is not an error."""
+    try:
+        info = binary.lstat()
+    except FileNotFoundError:
+        return False
+    if os.path.lexists(binary.with_name('acc')) or not stat.S_ISREG(info.st_mode) \
+            or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        return False
+    return program_version(binary) == VERSION
+
+
+def check_program(path):
+    """An existing user-owned program under HOME, outside the versioned installs this script manages."""
+    home = Path.home()
+    if not path.is_absolute():
+        raise SystemExit('Use an absolute path / 请使用绝对路径: '+str(path))
+    managed = home/'.local'/'share'/'agent-quota'
+    if managed in path.parents:
+        raise SystemExit('Versioned install: build the new version with --target and switch the client entry. / '
+                         '版本目录中的安装请用 --target 编译新版本并切换客户端条目: '+str(path))
+    try:
+        parts = path.parent.relative_to(home).parts
+    except ValueError:
+        raise SystemExit('Only programs inside your home folder / 只更新主目录中的程序: '+str(path))
+    folder = home
+    for segment in parts:
+        folder = folder / segment
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise SystemExit('Refusing linked, unowned or shared directory / 拒绝链接或不安全目录: '+str(folder))
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise SystemExit('Not found / 未找到: '+str(path))
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 \
+            or info.st_nlink != 1 or not info.st_mode & 0o100:
+        raise SystemExit('Refusing linked, unowned or shared program / 拒绝链接或不安全的程序: '+str(path))
+    old = program_version(path)
+    if old is None:
+        raise SystemExit('Not an Agent Quota program; not changed / 不是 Agent Quota 程序，未更改: '+str(path))
+    return old
+
+
+def update_binary(path, *, dry_run):
+    """Replace one existing program in place (a legacy Hermes /acc quick command). Keep a rollback copy."""
+    path = Path(os.path.expanduser(str(path)))
+    old = check_program(path)
+    if _semver(old) >= _semver(VERSION):
+        print(f'Already {old}; not changed / 已是 {old}，未更改: {path}', file=sys.stderr)
+        return
+    backup = path.with_name(f'{path.name}.v{old}')
+    if os.path.lexists(backup):
+        raise SystemExit('Backup already exists; not changed / 备份已存在，未更改: '+str(backup))
+    built = Path.home()/'.local'/'share'/'agent-quota'/'cli'/VERSION/'agent-quota'
+    if dry_run:
+        check_destination(built)
+        print(f'Preview only / 仅预览: {path} {old} → {VERSION}; backup / 备份 {backup}', file=sys.stderr)
+        return
+    if not os.path.lexists(built):
+        install(built)
+    if program_version(built) != VERSION:
+        raise SystemExit('Built program failed its version check / 新程序版本校验失败: '+str(built))
+    fd, stage = tempfile.mkstemp(dir=path.parent, prefix='.agent-quota-')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(built.read_bytes())
+        os.chmod(stage, 0o700)
+        os.link(path, backup)  # Atomic and never replaces: the old program stays reachable.
+        os.replace(stage, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(stage)
+        raise
+    if program_version(path) != VERSION:
+        os.replace(backup, path)
+        raise SystemExit('Update failed its check; restored / 更新未通过校验，已恢复: '+str(path))
+    print(f'Updated / 已更新 {path}: {old} → {VERSION}', file=sys.stderr)
+    print(f'Roll back / 回滚: mv {shlex.quote(str(backup))} {shlex.quote(str(path))}', file=sys.stderr)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='bash install.command', allow_abbrev=False, description='Agent Quota: select exactly one client / 明确指定一个安装目标。')
-    parser.add_argument('--target',required=True,choices=TARGETS,action='append')
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument('--target',choices=TARGETS,action='append')
+    choice.add_argument('--update-binary',metavar='PATH',type=Path,
+                        help='Update one existing Agent Quota program in place, keeping a backup / 原地更新已有程序并保留备份')
     parser.add_argument('--dry-run',action='store_true',help='Preview only / 仅预览')
     if len(sys.argv) == 1:
         parser.print_help(sys.stderr)
@@ -121,18 +229,25 @@ def main():
               'Preview example / 预览示例：bash install.command --target cli --dry-run', file=sys.stderr)
         raise SystemExit(2)
     args = parser.parse_args()
+    if args.update_binary is not None:
+        update_binary(args.update_binary, dry_run=args.dry_run)
+        return
     if len(args.target) != 1:
         parser.error('Choose one target / 只允许一个目标')
     target = args.target[0]
     binary = Path.home()/'.local'/'share'/'agent-quota'/target/VERSION/'agent-quota'
+    reuse = False
     if target != 'hermes':
         warn_previous(binary)
-        if args.dry_run:
-            check_destination(binary)
+        check_destination(binary)  # Validates existing folders; creates nothing.
+        reuse = already_built(binary)
+        if args.dry_run and not reuse:
             check_conflicts(binary)
             build['module_cache'](binary.parent.parent)
     if args.dry_run:
         print('Preview only / 仅预览: '+target, file=sys.stderr)
+    elif reuse:
+        print(f'Already built for {target}; reusing. / 已编译，直接复用: {binary}', file=sys.stderr)
     elif target != 'hermes':
         install(binary)
         print(f'Built for {target}. No client settings changed. / 编译完成，未修改客户端配置。', file=sys.stderr)
