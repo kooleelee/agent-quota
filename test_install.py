@@ -125,6 +125,39 @@ class InstallTests(unittest.TestCase):
         self.assertIn('--scope local acc', p.stdout)
         self.assertIn('target project', p.stderr)
 
+    def test_preview_checks_existing_module_cache(self):
+        client = self.dest/'cli'
+        client.mkdir(parents=True)
+        modules = client/'swift-modules'
+        self.assertEqual(self.invoke('--target', 'cli', '--dry-run').returncode, 0)
+        self.assertFalse(modules.exists())
+        modules.symlink_to(self.home)
+        for extra in (['--dry-run'], []):
+            p = self.invoke('--target', 'cli', *extra)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(str(modules), p.stderr)
+            self.assertEqual(p.stdout, '')
+            self.assertFalse((client/VERSION).exists())
+
+    def test_client_module_cache(self):
+        import install_agent_quota as installer
+        from unittest.mock import patch
+        def compile_stub(args, **kwargs):
+            self.assertNotIn('QUOTA_FIXTURES', args)
+            args[-1].touch()
+        with patch.dict(os.environ, HOME=str(self.home)), patch.object(
+                subprocess, 'run', side_effect=compile_stub) as proc:
+            for client, version in (('cli','1.0.0'), ('cli','1.0.1'), ('mcp','1.0.1')):
+                installer.install(self.dest/client/version/'agent-quota')
+                env = proc.call_args.kwargs['env']
+                modules = self.dest/client/'swift-modules'
+                self.assertEqual(env['CLANG_MODULE_CACHE_PATH'], str(modules))
+                self.assertEqual(modules.stat().st_mode & 0o777, 0o700)
+            modules.chmod(0o755)
+            with self.assertRaises(OSError):
+                installer.install(self.dest/'mcp/1.0.2/agent-quota')
+            self.assertEqual(proc.call_count, 3)
+
     def test_build_failure(self):
         import install_agent_quota as installer
         from unittest.mock import patch

@@ -54,7 +54,7 @@ class _CacheBusy(TimeoutError):
 
 
 @contextmanager
-def _locked(cache, exclusive, wait=155):
+def _locked(cache, exclusive, wait):
     import fcntl
     for folder in (cache.parent, cache):
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -122,36 +122,34 @@ def quota(raw_args=""):
         return "Agent Quota requires macOS and Swift 6." if not chinese else "Agent Quota 需要 macOS 和 Swift 6。"
     from hermes_constants import get_hermes_home
     root = Path(__file__).resolve().parent
-    sources = sorted((root / "Core").glob("*.swift")) + [root / "Format.swift", root / "MCP.swift", root / "AgentQuota.swift"]
+
     try:
         allowed = {"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE", "LC_CTYPE",
                    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
         cache = Path(get_hermes_home()) / "cache" / "agent-quota"
         loader = _BuildLoader(root/'build_support.py')
-        digests = [hashlib.sha256((root/'plugin.yaml').read_bytes()).digest(), hashlib.sha256(loader.source).digest()]
-        digests.extend(hashlib.sha256(p.read_bytes()).digest() for p in sources)
+        build = loader.load_private()
+        digests = [hashlib.sha256(build.MANIFEST).digest(), hashlib.sha256(loader.source).digest()]
+        digests.extend(hashlib.sha256(p.read_bytes()).digest() for p in build.SOURCES)
         key = hashlib.sha256(b''.join(digests)).hexdigest()
         binary = cache / key
+        lock_wait = build.BUILD_TIMEOUT + 5
         # Readers share a lock throughout execution. Builders recheck under the writer lock.
         for _ in range(3):
-            with _locked(cache, exclusive=False):
+            with _locked(cache, exclusive=False, wait=lock_wait):
                 if _binary(binary):
                     result = subprocess.run([binary, lang], env=env, cwd=root, capture_output=True, text=True,
-                                            timeout=28, check=True).stdout.strip()
+                                            timeout=build.QUERY_TIMEOUT, check=True).stdout.strip()
                     if result:
                         with suppress(OSError):
                             os.utime(binary, follow_symlinks=False)
                     break
-            with _locked(cache, exclusive=True):
+            with _locked(cache, exclusive=True, wait=lock_wait):
                 if not _binary(binary):
                     with tempfile.TemporaryDirectory(dir=cache) as temp:
                         target = Path(temp) / "agent-quota"
-                        version = loader.load_private().generate_version(temp)
-                        subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", *sources, version, "-o", target],
-                                       env={'PATH':'/usr/bin:/bin', 'TMPDIR':temp, 'HOME':str(Path.home())},
-                                       cwd=root, capture_output=True, check=True, timeout=150)
-                        target.chmod(0o700)
+                        build.compile_swift(target, cache, capture_output=True)
                         # An untried build must not displace a known-good rollback binary.
                         os.utime(target, (0, 0))
                         os.replace(target, binary)

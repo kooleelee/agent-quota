@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.2.1` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.3.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -67,7 +67,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.2.1/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. Both preview and installation stop on unsafe paths or an existing `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.3.0/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -89,7 +89,7 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.2.1/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.3.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -125,7 +125,7 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 
 Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule. Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access. Claude may show a cached result up to an hour old or round usage below 1% down to zero. If a future CLI sends `/usage` to a model, one query may incur costs; stop retrying if warned.
 
-Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups, 8 windows per group). Group names appear only when there is more than one group.
+Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups, 8 windows per group). Group names appear only when there is more than one group. Names that coincide after sanitization and truncation are numbered in order. Window lengths are not inferred from group or model names.
 
 **Pause scope:** after detecting a model call, the current MCP process skips further Claude runs. Codex and Antigravity remain available. Detection happens after the call and cannot prevent the first charge. Restarting MCP clears the pause. CLI and Hermes commands start a fresh process per invocation and do not retain it. Check the Claude CLI version and behavior before resuming.
 
@@ -137,7 +137,9 @@ Invalid `language` or `layout` values and unknown input fields return an `acc_us
 
 **Custom configuration:** Only Codex receives `CODEX_HOME`, and only Claude receives `CLAUDE_CONFIG_DIR`. Use an absolute, non-temporary directory you own with trusted parents and no group or other write access. Unsafe overrides stop that provider rather than switching accounts. Hermes also forwards `LC_CTYPE` and XDG config, data and cache directories, not API keys. Use `agy login` to sign in to Antigravity.
 
-Hermes builds in the active profile’s `cache/agent-quota`. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Claude has a 20-second query timeout and up to 4 seconds for login diagnosis. Active extra usage billing displays a warning.
+Hermes builds in the active profile’s `cache/agent-quota`. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Query timeouts are 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis. Active extra usage billing displays a warning.
+
+**Swift build cache:** Each MCP or CLI target reuses compiled modules across versions in `~/.local/share/agent-quota/<target>/swift-modules`. Hermes uses `cache/agent-quota/swift-modules` in the active profile. These private directories are not shared across clients and do not store quota or login data. The installer leaves caches in place. When removing a target, you may remove its `swift-modules` directory once no build is running.
 
 ## Local development
 
@@ -145,7 +147,7 @@ The repository directory is `agent-quota`. The Swift entry point is `AgentQuota`
 
 The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, CLI and MCP. It skips the optional Python SDK test by default.
 
-Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs`. Builds generate a Swift version file in a temporary directory.
+Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
 
 ```bash
 AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter

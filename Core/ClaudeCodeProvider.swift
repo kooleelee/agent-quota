@@ -1,18 +1,17 @@
 import Foundation
 import Darwin
-import os
 
-/// Fetches Claude Code quota through the official CLI: `claude -p "/usage"` (BL-015).
+/// Fetches Claude Code quota through the official CLI: `claude -p "/usage"`.
 ///
-/// Login and token renewal stay entirely with Claude Code: this app never reads credentials, never touches
+/// Login and token renewal stay entirely with Claude Code: Agent Quota never reads credentials, never touches
 /// the Keychain and sends no network request of its own. `/usage` should run locally. Detect unexpected model calls before retrying.
 /// Every run is isolated: no user/project settings (hooks, plugins, permissions), no MCP servers, no tools,
 /// no session persistence, a fixed private empty working directory and the whitelisted environment.
 ///
 /// Never set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` or `DISABLE_TELEMETRY` here: with either one `/usage` skips the
-/// live request and prints the CLI's locally cached snapshot (verified on 2.1.332: 21% vs live 65%; 73% vs live 74%).
-public final class ClaudeCodeProvider: UsageProvider, Sendable {
-    public let id: ProviderID = .claudeCode
+/// live request and prints the CLI's locally cached snapshot.
+actor ClaudeCodeProvider: UsageProvider {
+    nonisolated let id: ProviderID = .claudeCode
 
     static let usageArguments = [
         "-p", "/usage",
@@ -23,14 +22,14 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         "--tools", ""
     ]
     static let authStatusArguments = ["auth", "status", "--json"]
-    /// Background runs never send error reports or self-update; verified not to affect live `/usage` data.
+    /// Queries never send error reports or self-update; verified not to affect live `/usage` data.
     static let quietEnvironment = ["DISABLE_ERROR_REPORTING": "1", "DISABLE_AUTOUPDATER": "1"]
     static let maxUsageOutputBytes = 262_144 // 256 KB
-    /// How far from now a reset date printed without a year may be before it is treated as unreadable (QUAL-20-02).
+    /// How far from now a reset date printed without a year may be before it is treated as unreadable.
     static let maxUndatedResetDistance: TimeInterval = 35 * 86_400
     static let maxAuthOutputBytes = 65_536 // 64 KB
 
-    /// Title has no colon and is bounded, so there are no overlapping quantifiers (RV1-01: no catastrophic backtracking).
+    /// Title has no colon and is bounded, so there are no overlapping quantifiers.
     private static let usageLineRegex = try? NSRegularExpression(
         pattern: #"^([^:]{1,80}):\s*(\d{1,3}(?:\.\d{1,4})?)\s*%\s*used\b(.*)$"#,
         options: [.caseInsensitive]
@@ -64,119 +63,26 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     /// Thrown by the pure parser when `/usage` was answered by the model instead of the local command.
     struct ModelCallDetected: Error, Equatable {}
 
-    private struct RunState: Sendable {
-        var inFlight: Task<ProviderSnapshot, Error>?
-        var generation: UInt64 = 0
-        var pausedAfterModelCall = false
-        // A cancelled caller no longer needs a sign-in diagnosis.
-        var liveWaiters = 0
-    }
+    // MCPSession owns the shared query. Cancelling a reply never cancels credential renewal.
+    private var pausedAfterModelCall = false
 
-    private let timeoutSeconds: TimeInterval
-    private let authTimeoutSeconds: TimeInterval
-    private let customExecutablePath: String?
-    private let allowTempExecutableForTesting: Bool
-    private let testSourceEnv: [String: String]?
-    private let runState = OSAllocatedUnfairLock(initialState: RunState())
-
-    public init(timeoutSeconds: TimeInterval = 20, customExecutablePath: String? = nil) {
-        self.timeoutSeconds = timeoutSeconds
-        self.authTimeoutSeconds = 4
-        self.customExecutablePath = customExecutablePath
-        self.allowTempExecutableForTesting = false
-        self.testSourceEnv = nil
-    }
-
-    init(
-        timeoutSeconds: TimeInterval = 20,
-        authTimeoutSeconds: TimeInterval = 4,
-        testExecutablePath: String,
-        testSourceEnv: [String: String]? = nil
-    ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.authTimeoutSeconds = authTimeoutSeconds
-        self.customExecutablePath = testExecutablePath
-        self.allowTempExecutableForTesting = true
-        self.testSourceEnv = testSourceEnv
-    }
-
-    /// Single-flight: callers share one in-flight `claude` run (`/usage`, optionally `auth status`). The run is never
-    /// killed early (only by its timeouts), so Claude Code is never interrupted mid token renewal; a cancelled caller
-    /// still returns only after the shared run ends, and then throws `.cancelled` so its result is discarded.
-    public func fetch() async throws -> ProviderSnapshot {
-        if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled)
-        }
-        let task: Task<ProviderSnapshot, Error> = try runState.withLock { s in
-            if let running = s.inFlight {
-                s.liveWaiters += 1
-                return running
-            }
-            if s.pausedAfterModelCall { throw Self.modelCallPausedError() }
-            s.generation &+= 1
-            let generation = s.generation
-            let newTask = Task.detached(priority: .utility) { [self] in
-                defer { finishRun(generation: generation) }
-                return try await runOnce()
-            }
-            s.inFlight = newTask
-            s.liveWaiters += 1
-            return newTask
-        }
-        // Released exactly once: on cancellation (so the shared run can skip the login check) or when the run ends.
-        let released = OSAllocatedUnfairLock(initialState: false)
-        let releaseWaiter: @Sendable () -> Void = { [runState] in
-            let first = released.withLock { done -> Bool in
-                defer { done = true }
-                return !done
-            }
-            if first { runState.withLock { $0.liveWaiters -= 1 } }
-        }
-        defer { releaseWaiter() }
-        let snapshot: ProviderSnapshot
-        do {
-            snapshot = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                releaseWaiter()
-            }
-        } catch {
-            // PC-03: a cancelled waiter always surfaces `.cancelled` even if the shared run later failed.
-            if Task.isCancelled {
-                throw ProviderError(provider: .claudeCode, kind: .cancelled)
-            }
-            throw error
-        }
-        if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled)
-        }
-        return snapshot
-    }
-
-    private func finishRun(generation: UInt64) {
-        runState.withLock { s in
-            if s.generation == generation { s.inFlight = nil }
-        }
-    }
-
-    private func runOnce() async throws -> ProviderSnapshot {
+    func fetch() async throws -> ProviderSnapshot {
+        guard !pausedAfterModelCall else { throw Self.modelCallPausedError() }
         let resolved = try resolveExecutable()
         let environment = try CLIEnvironment.providerEnvironment(
-            .claudeCode, extraSafePathDirs: resolved.extraSafePathDirs,
-            sourceEnv: testSourceEnv ?? ProcessInfo.processInfo.environment,
-            allowTempForTesting: allowTempExecutableForTesting
+            id, extraSafePathDirs: resolved.extraSafePathDirs
         ).merging(Self.quietEnvironment) { _, quiet in quiet }
         // Fail closed to `/` rather than inheriting the caller's cwd.
         let workingDirectory = Self.preparedWorkingDirectory() ?? "/"
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 24
+        let deadline = UptimeClock.now() + QueryBudget.claude + QueryBudget.auth
         let usage: ProcessResult
         do {
             usage = try await ProcessRunner.runOneShot(
                 executablePath: resolved.executablePath,
                 arguments: Self.usageArguments,
                 environment: environment,
-                timeoutSeconds: timeoutSeconds,
+                timeoutSeconds: QueryBudget.claude,
                 maxStdoutBytes: Self.maxUsageOutputBytes,
                 currentDirectoryPath: workingDirectory
             )
@@ -192,13 +98,13 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
                 stderrTruncated: usage.stderrTruncated
             )
         } catch is ModelCallDetected {
-            runState.withLock { $0.pausedAfterModelCall = true }
+            pausedAfterModelCall = true
             throw Self.modelCallPausedError()
         } catch let error as ProviderError where error.kind == .processFailed {
             // Only ambiguous CLI failures need a second process. Never overlap token renewal.
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0, runState.withLock({ $0.liveWaiters > 0 }),
-                  let auth = await readAuthStatus(budget: min(remaining, authTimeoutSeconds), executablePath: resolved.executablePath,
+            let remaining = deadline - UptimeClock.now()
+            guard remaining > 0, !Task.isCancelled,
+                  let auth = await readAuthStatus(budget: min(remaining, QueryBudget.auth), executablePath: resolved.executablePath,
                                                   environment: environment,
                                                   workingDirectory: workingDirectory),
                   auth.loggedIn == false else { throw error }
@@ -207,7 +113,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     }
 
     /// The older ~/.claude/local install is a wrapper that runs `node`; give it the (validated) directory of node too,
-    /// e.g. an nvm install, which the isolated PATH would otherwise miss (C-03).
+    /// e.g. an nvm install, which the isolated PATH would otherwise miss.
     static func addingNodeForLegacyInstall(_ resolved: ResolvedExecutable) -> ResolvedExecutable {
         let isLegacy = CLIEnvironment.legacyFallbackPaths.contains { dir in
             let canonical = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
@@ -219,16 +125,14 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     }
 
     private func resolveExecutable() throws -> ResolvedExecutable {
-        let base = CLIEnvironment.resolveProviderExecutable(
-            named: "claude",
-            customPath: customExecutablePath,
-            allowTempForTesting: allowTempExecutableForTesting
-        )
-        let resolved = allowTempExecutableForTesting ? base : base.map(Self.addingNodeForLegacyInstall)
-        guard let resolved else {
-            throw ProviderError(provider: .claudeCode, kind: .cliNotFound)
+        guard let resolved = CLIEnvironment.resolveProviderExecutable(named: id.cliName) else {
+            throw ProviderError(provider: id, kind: .cliNotFound)
         }
+        #if QUOTA_FIXTURES
         return resolved
+        #else
+        return Self.addingNodeForLegacyInstall(resolved)
+        #endif
     }
 
     /// Login diagnosis only; any failure is non-fatal. Output (which includes the account email) is
@@ -259,7 +163,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     /// Private empty working directory (`0700`, owned by us, not a symlink) so no project files are in scope.
     static func preparedWorkingDirectory() -> String? {
         let path = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("\(Sanitizer.validatedBundleIdentifier()).claude-cli", isDirectory: true)
+            .appendingPathComponent(AgentQuotaIdentity.claudeDirectory, isDirectory: true)
             .path
         if mkdir(path, 0o700) != 0 && errno != EEXIST { return nil }
         var st = stat()
@@ -377,12 +281,8 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             }
             windows.append(
                 QuotaWindow(
-                    id: kind.id,
-                    label: kind.label,
-                    shortLabel: kind.shortLabel,
-                    remainingFraction: remaining,
-                    resetState: resetState,
-                    windowMinutes: kind.minutes
+                    period: kind.period, caption: kind.caption,
+                    remainingFraction: remaining, resetState: resetState
                 )
             )
         }
@@ -392,16 +292,15 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
 
     private struct WindowKind {
         let id: String
-        let label: String
-        let shortLabel: String
-        let minutes: Int
+        let period: QuotaPeriod
+        let caption: String
     }
 
     private static func windowKind(forTitle rawTitle: String) -> WindowKind? {
         let title = rawTitle.trimmingCharacters(in: .whitespaces)
         let lower = title.lowercased()
         if lower.contains("session") {
-            return WindowKind(id: "claude-5h", label: "5小时额度", shortLabel: "5小时", minutes: 300)
+            return WindowKind(id: "session", period: .hours(5), caption: "")
         }
         guard lower.contains("week") else { return nil }
 
@@ -411,18 +310,18 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         }
         let scopeLower = scope.lowercased()
         if scope.isEmpty || scopeLower.contains("all models") {
-            return WindowKind(id: "claude-7d", label: "每周额度", shortLabel: "每周", minutes: 10_080)
+            return WindowKind(id: "week", period: .days(7), caption: "")
         }
         if scopeLower.contains("sonnet") {
-            return WindowKind(id: "claude-7d-sonnet", label: "Sonnet 每周", shortLabel: "Sonnet", minutes: 10_080)
+            return WindowKind(id: "scope-sonnet", period: .days(7), caption: "Sonnet")
         }
         if scopeLower.contains("opus") {
-            return WindowKind(id: "claude-7d-opus", label: "Opus 每周", shortLabel: "Opus", minutes: 10_080)
+            return WindowKind(id: "scope-opus", period: .days(7), caption: "Opus")
         }
         let name = Sanitizer.sanitizeText(scope, maxLength: 24)
         let slug = String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII })
         guard !name.isEmpty, !slug.isEmpty else { return nil }
-        return WindowKind(id: "claude-7d-\(slug)", label: "\(name) 每周", shortLabel: name, minutes: 10_080)
+        return WindowKind(id: "scope-\(slug)", period: .days(7), caption: name)
     }
 
     private static func resetsText(in rest: String) -> String? {
@@ -493,9 +392,9 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
                 return wallClock(year: year, month: monthIndex + 1, day: day)
             }
             // No year: the occurrence nearest to now. Around New Year `Jan 2` is next year's (and a stale `Dec 30`
-            // last year's), whichever zone decided that the year was not worth printing (BL-020, INV-RESET-ROUNDTRIP).
+            // last year's), whichever zone decided that the year was not worth printing.
             // Quota windows reset within a week, so a nearest date more than 35 days away means this year's date does
-            // not exist (Feb 29, a DST gap): unknown, never a date in another year (QUAL-20-02).
+            // not exist (Feb 29, a DST gap): unknown, never a date in another year.
             guard let nearest = [thisYear - 1, thisYear, thisYear + 1]
                 .compactMap({ wallClock(year: $0, month: monthIndex + 1, day: day) })
                 .min(by: { abs($0.timeIntervalSince(now)) < abs($1.timeIntervalSince(now)) }),
@@ -506,7 +405,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
 
         // Time only (an older output form; current CLIs print a date): today while still ahead, otherwise tomorrow.
         // Validate tomorrow through `wallClock` too so DST spring-forward neither drops valid tomorrow times when
-        // today's wall-clock time fell in the gap nor silently shifts tomorrow's gap time forward an hour (BL-025).
+        // today's wall-clock time fell in the gap nor silently shifts tomorrow's gap time forward an hour.
         if let todayDate = wallClock(year: thisYear, month: thisMonth, day: thisDay), todayDate >= now {
             return todayDate
         }
@@ -519,12 +418,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     }
 
     private static func buildSnapshot(_ parsed: ParsedUsageText) -> ProviderSnapshot {
-        let group = QuotaGroup(
-            id: "claude-primary",
-            title: "Claude Code 主额度",
-            shortTitle: "Claude",
-            windows: parsed.windows
-        )
+        let group = QuotaGroup(shortTitle: "Claude", windows: parsed.windows)
         return ProviderSnapshot(groups: [group], usingOverage: parsed.usingOverage)
     }
 

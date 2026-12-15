@@ -14,7 +14,6 @@ import tempfile
 build = runpy.run_path(str(Path(__file__).resolve().with_name('build_support.py')))
 VERSION = build['VERSION']
 TARGETS = ('openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes')
-ROOT = Path(__file__).resolve().parent
 
 
 def plan(target, binary):
@@ -83,7 +82,7 @@ def install(binary):
     created = check_destination(binary, create=True)
     try:
         check_conflicts(binary)
-        build_binary(binary, Path.home())
+        build_binary(binary)
     except BaseException:
         if created:
             try:
@@ -103,16 +102,12 @@ def check_conflicts(binary):
         raise SystemExit('Already exists; not replaced / 已存在，未覆盖: '+str(binary))
 
 
-def build_binary(binary, home):
+def build_binary(binary):
     with tempfile.TemporaryDirectory(dir=binary.parent, prefix='.build-') as stage:
-        tmp = Path(stage)
-        sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/name for name in ('Format.swift','MCP.swift','AgentQuota.swift')]
-        sources.append(build['generate_version'](tmp))
-        env = {'PATH':'/usr/bin:/bin','HOME':str(home),'TMPDIR':stage,'CLANG_MODULE_CACHE_PATH':str(tmp/'modules')}
-        subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-module-cache-path',tmp/'modules',*sources,'-o',tmp/'agent-quota'],
-                       check=True, cwd=ROOT, env=env, timeout=150)
-        (tmp/'agent-quota').chmod(0o700)
-        os.link(tmp/'agent-quota',binary)  # atomic publication, never replace a racing writer
+        target = Path(stage)/'agent-quota'
+        build['compile_swift'](target, binary.parent.parent)
+        check_conflicts(binary)  # Recheck both names after a potentially long compile.
+        os.link(target, binary)  # Atomic publication; never replace a racing writer.
 
 
 def main():
@@ -135,6 +130,7 @@ def main():
         if args.dry_run:
             check_destination(binary)
             check_conflicts(binary)
+            build['module_cache'](binary.parent.parent)
     if args.dry_run:
         print('Preview only / 仅预览: '+target, file=sys.stderr)
     elif target != 'hermes':

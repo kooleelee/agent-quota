@@ -2,27 +2,27 @@ import Foundation
 import CFNetwork
 import Darwin
 
-public struct ResolvedExecutable: Equatable, Sendable {
-    public let executablePath: String
-    /// Validated parent directories (both original symlink bin dir and resolved target dir, R3-10).
-    public let extraSafePathDirs: [String]
+struct ResolvedExecutable: Equatable, Sendable {
+    let executablePath: String
+    /// Validated parent directories (both original symlink bin dir and resolved target dir).
+    let extraSafePathDirs: [String]
 
-    public init(executablePath: String, extraSafePathDirs: [String]) {
+    init(executablePath: String, extraSafePathDirs: [String]) {
         self.executablePath = executablePath
         self.extraSafePathDirs = extraSafePathDirs
     }
 }
 
 /// Safe CLI path discovery and whitelisted child-process environment construction.
-public enum CLIEnvironment {
-    public static let systemSafePaths = [
+enum CLIEnvironment {
+    static let systemSafePaths = [
         "/usr/bin",
         "/bin",
         "/usr/sbin",
         "/sbin"
     ]
 
-    public static let trustedToolPaths: [String] = {
+    static let trustedToolPaths: [String] = {
         let home = NSHomeDirectory()
         return [
             "/opt/homebrew/bin",
@@ -82,9 +82,13 @@ public enum CLIEnvironment {
 
     /// Fail closed rather than accidentally querying the default account. Never forward
     /// one provider's configuration override to another provider or to a client command.
-    static func providerEnvironment(_ provider: ProviderID, extraSafePathDirs: [String],
-                                    sourceEnv: [String: String] = ProcessInfo.processInfo.environment,
-                                    allowTempForTesting: Bool = false) throws -> [String: String] {
+    static func providerEnvironment(_ provider: ProviderID, extraSafePathDirs: [String]) throws -> [String: String] {
+        let sourceEnv = ProcessInfo.processInfo.environment
+        #if QUOTA_FIXTURES
+        let allowTempForTesting = true
+        #else
+        let allowTempForTesting = false
+        #endif
         var env = whitelistedEnvironment(sourceEnv: sourceEnv, extraSafePathDirs: extraSafePathDirs)
         let key: String
         switch provider {
@@ -105,7 +109,7 @@ public enum CLIEnvironment {
     }
 
     /// `systemProxySettings`: the macOS network proxy settings to fall back on; nil reads the current ones.
-    public static func whitelistedEnvironment(
+    static func whitelistedEnvironment(
         sourceEnv: [String: String] = ProcessInfo.processInfo.environment,
         extraSafePathDirs: [String] = [],
         systemProxySettings: [String: Any]? = nil
@@ -129,11 +133,11 @@ public enum CLIEnvironment {
             env["LANG"] = "en_US.UTF-8"
         }
 
-        // Put system directories first, then canonicalized extra dirs (e.g. nvm/fnm bin dir containing matching `node`, R3-10, R4-07),
+        // Put system directories first, then canonicalized extra dirs (e.g. nvm/fnm bin dir containing matching `node`),
         // then standard trusted tool directories. Never inject uncanonicalized symlink paths into PATH.
         var pathParts = systemSafePaths
         for dir in extraSafePathDirs + trustedToolPaths {
-            // Use the very path that was checked; resolving the symlink again could pick up a swapped target (F-09).
+            // Use the very path that was checked; resolving the symlink again could pick up a swapped target.
             guard let canonical = safeCanonicalDirectory(dir) else { continue }
             if !pathParts.contains(canonical) {
                 pathParts.append(canonical)
@@ -143,9 +147,9 @@ public enum CLIEnvironment {
         return env
     }
 
-    /// Searched only after every other location (C-03): Claude Code's older per-user install
+    /// Searched only after every other location: Claude Code's older per-user install
     /// (~/.claude/local/claude, a wrapper that runs `node`). Last, so a leftover copy never shadows the claude in use.
-    public static var legacyFallbackPaths: [String] {
+    static var legacyFallbackPaths: [String] {
         ["\(NSHomeDirectory())/.claude/local"]
     }
 
@@ -157,7 +161,7 @@ public enum CLIEnvironment {
         return settings
     }
 
-    /// Proxy variables matching the enabled HTTP / HTTPS proxies in `settings` (C-03). Hosts and ports are validated;
+    /// Proxy variables matching the enabled HTTP / HTTPS proxies in `settings`. Hosts and ports are validated;
     /// credentials, SOCKS and automatic proxy configuration (PAC) are not carried over.
     static func systemProxyEnvironment(from settings: [String: Any]) -> [String: String] {
         func proxyURL(_ prefix: String) -> String? {
@@ -203,92 +207,49 @@ public enum CLIEnvironment {
         return env
     }
 
-    public static func findExecutable(
-        named name: String,
-        customPath: String? = nil,
-        searchPaths: [String]? = nil,
-        inheritedPath: String? = ProcessInfo.processInfo.environment["PATH"]
-    ) -> String? {
-        findExecutableResolved(
-            named: name,
-            customPath: customPath,
-            searchPaths: searchPaths,
-            inheritedPath: inheritedPath
-        )?.executablePath
-    }
-
-    /// Locates an executable and returns both its resolved path AND validated parent directories
-    /// (preserving the original symlink's `bin/` dir for Node shims like nvm/fnm/npm-global, R3-10, R3-11).
-    public static func findExecutableResolved(
-        named name: String,
-        customPath: String? = nil,
-        searchPaths: [String]? = nil,
-        inheritedPath: String? = ProcessInfo.processInfo.environment["PATH"]
-    ) -> ResolvedExecutable? {
-        if let custom = customPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty,
-           custom.hasPrefix("/")
-        {
-            return resolveWithSafeDirs(candidate: custom)
-        }
-
-        // Staged lazy search: check `trustedToolPaths` first so standard Homebrew/local installs hit on
-        // the very first entry without scanning ~/.nvm or ~/.local/share/fnm on every refresh.
-        let stages: [[String]]
-        if let searchPaths {
-            stages = [searchPaths]
-        } else {
-            stages = [trustedToolPaths, systemSafePaths]
-        }
-
+    /// Keep both the original bin directory and the resolved parent for Node shims.
+    static func findExecutableResolved(named name: String) -> ResolvedExecutable? {
         func probeDirectory(_ dir: String) -> ResolvedExecutable? {
             guard dir.hasPrefix("/") else { return nil }
             let candidate = (dir as NSString).appendingPathComponent(name)
             // Fast check via lstat (never follows symlinks): skips walking ancestors of directories where the CLI
-            // does not even exist, without changing security checks for any path that exists (BL-025).
+            // does not even exist, without changing security checks for any path that exists.
             var probeStat = stat()
             guard lstat(candidate, &probeStat) == 0 else { return nil }
             guard isSafeDirectory(dir) else { return nil }
             return resolveWithSafeDirs(candidate: candidate)
         }
 
-        for stage in stages {
+        for stage in [trustedToolPaths, systemSafePaths] {
             for dir in stage {
                 if let resolved = probeDirectory(dir) { return resolved }
             }
         }
 
-        if searchPaths == nil {
-            for dir in dynamicVersionManagerPaths() {
-                if let resolved = probeDirectory(dir) { return resolved }
-            }
+        for dir in dynamicVersionManagerPaths() {
+            if let resolved = probeDirectory(dir) { return resolved }
         }
-
-        if let inheritedPath {
+        if let inheritedPath = ProcessInfo.processInfo.environment["PATH"] {
             for rawDir in inheritedPath.split(separator: ":").map(String.init) {
                 if let resolved = probeDirectory(rawDir) { return resolved }
             }
         }
-        if searchPaths == nil {
-            for dir in legacyFallbackPaths {
-                if let resolved = probeDirectory(dir) { return resolved }
-            }
+        for dir in legacyFallbackPaths {
+            if let resolved = probeDirectory(dir) { return resolved }
         }
         return nil
     }
 
-    /// Shared provider executable lookup supporting both production search and temp-dir test executables.
-    static func resolveProviderExecutable(
-        named name: String,
-        customPath: String?,
-        allowTempForTesting: Bool
-    ) -> ResolvedExecutable? {
-        if allowTempForTesting, let custom = customPath {
-            guard let valid = validateExecutablePath(custom, allowTempForTesting: true) else { return nil }
-            let parent = URL(fileURLWithPath: valid).deletingLastPathComponent().path
-            return ResolvedExecutable(executablePath: valid, extraSafePathDirs: [parent])
-        }
-        return findExecutableResolved(named: name, customPath: customPath)
+    static func resolveProviderExecutable(named name: String) -> ResolvedExecutable? {
+        #if QUOTA_FIXTURES
+        // Never fall back to host tools when a fixture is missing or invalid.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        let path = directory.appendingPathComponent(name).path
+        guard let (executable, parent) = validateExecutableWithParent(path, allowTempForTesting: true) else { return nil }
+        return ResolvedExecutable(executablePath: executable, extraSafePathDirs: [parent])
+        #else
+        return findExecutableResolved(named: name)
+        #endif
     }
 
     static func resolveWithSafeDirs(
@@ -304,7 +265,7 @@ public enum CLIEnvironment {
         let originalParent = URL(fileURLWithPath: candidate).deletingLastPathComponent().path
         var extraDirs: [String] = []
         // Always emit canonicalized paths so symlink TOCTOU cannot enter PATH, while keeping
-        // canonicalOriginalParent so nvm/npm-global shims still locate sibling `bin/node` (R3-10, R4-07).
+        // canonicalOriginalParent so nvm/npm-global shims still locate sibling `bin/node`.
         if originalParent == canonicalResolvedParent {
             extraDirs.append(canonicalResolvedParent)
         } else {
@@ -318,7 +279,7 @@ public enum CLIEnvironment {
         return ResolvedExecutable(executablePath: validPath, extraSafePathDirs: extraDirs)
     }
 
-    /// Bounded safe discovery of common nvm & fnm Node installation bin directories (R3-11).
+    /// Bounded safe discovery of common nvm & fnm Node installation bin directories.
     private static func dynamicVersionManagerPaths(maxEntries: Int = 64) -> [String] {
         let fm = FileManager.default
         let home = NSHomeDirectory()
@@ -355,9 +316,8 @@ public enum CLIEnvironment {
         return results
     }
 
-    /// Public safety check for a directory and its entire ancestor chain up to `/` (R3-03).
-    public static func isSafeDirectory(_ path: String) -> Bool {
-        isSafeDirectory(path, allowTempForTesting: false)
+    private static func isSafeDirectory(_ path: String) -> Bool {
+        safeCanonicalDirectory(path) != nil
     }
 
     /// Shared ownership & writability check: owned by current user or root; not world-writable; group-writable only
@@ -379,7 +339,7 @@ public enum CLIEnvironment {
         path == "/tmp" || path == "/private/tmp" || path == "/var/tmp" || path == "/private/var/tmp"
     }
 
-    /// Validates every lexical prefix component BEFORE symlink resolution using `lstat` (R4-07).
+    /// Validates every lexical prefix component BEFORE symlink resolution using `lstat`.
     /// Prevents symlinks placed inside untrusted/temp directories (e.g. `/tmp/link -> /opt/homebrew/bin`)
     /// from bypassing `forbiddenTempPrefixes` and ancestor ownership/permission checks.
     private static func validateLexicalPrefixChain(
@@ -388,7 +348,7 @@ public enum CLIEnvironment {
         allowTempForTesting: Bool
     ) -> Bool {
         guard rawPath.hasPrefix("/") else { return false }
-        // Reject raw `..` traversal components BEFORE `URL.standardized` folds them lexically (V-11).
+        // Reject raw `..` traversal components BEFORE `URL.standardized` folds them lexically.
         if rawPath.split(separator: "/").contains("..") {
             return false
         }
@@ -428,14 +388,7 @@ public enum CLIEnvironment {
         return true
     }
 
-    /// Rejects relative paths, temp directories, non-directories, non-user/root owners on ANY ancestor,
-    /// world-writable directories, and non-admin/wheel group-writable directories (R3-03, R4-07).
-    static func isSafeDirectory(_ path: String, allowTempForTesting: Bool) -> Bool {
-        safeCanonicalDirectory(path, allowTempForTesting: allowTempForTesting) != nil
-    }
-
-    /// Same checks as `isSafeDirectory`, returning the canonical (symlink-resolved) path that passed them, or nil.
-    /// Callers use this path directly instead of resolving symlinks a second time (F-09: no same-user swap window).
+    /// Check the lexical and resolved ancestor chains. Return the checked path without resolving it again.
     static func safeCanonicalDirectory(_ path: String, allowTempForTesting: Bool = false) -> String? {
         guard validateLexicalPrefixChain(path, allowLeafRegularFile: false, allowTempForTesting: allowTempForTesting) else {
             return nil
@@ -464,14 +417,6 @@ public enum CLIEnvironment {
         return resolved
     }
 
-    public static func validateExecutablePath(_ path: String) -> String? {
-        validateExecutablePath(path, allowTempForTesting: false)
-    }
-
-    static func validateExecutablePath(_ path: String, allowTempForTesting: Bool) -> String? {
-        validateExecutableWithParent(path, allowTempForTesting: allowTempForTesting)?.executablePath
-    }
-
     private static func validateExecutableWithParent(
         _ path: String,
         allowTempForTesting: Bool
@@ -496,7 +441,7 @@ public enum CLIEnvironment {
         return (resolved, canonicalParent)
     }
 
-    public static func isInsideForbiddenTemp(_ resolvedPath: String) -> Bool {
+    static func isInsideForbiddenTemp(_ resolvedPath: String) -> Bool {
         let lower = resolvedPath.lowercased()
         for prefix in forbiddenTempPrefixes {
             if lower == prefix || lower.hasPrefix(prefix + "/") {

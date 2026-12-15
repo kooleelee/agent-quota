@@ -87,8 +87,8 @@ import Foundation
                 }
                 let visible = snapshot.groups.filter { !$0.windows.isEmpty }
                 if visible.isEmpty { lines.append(english ? "No quota data" : "暂无额度数据") }
-                for group in visible {
-                    if visible.count > 1 { lines.append(group.shortTitle) }
+                for (group, title) in zip(visible, groupTitles(visible)) {
+                    if visible.count > 1 { lines.append(title) }
                     for window in group.windows {
                         lines.append(render(window, english: english, terminal: terminal, periodWidth: width))
                     }

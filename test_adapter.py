@@ -29,8 +29,8 @@ class AdapterTests(unittest.TestCase):
 
     def test_busy_cache(self):
         lock = adapter._locked
-        with lock(self.cache, exclusive=True), \
-             patch.object(adapter, '_locked', side_effect=lambda cache, exclusive: lock(cache, exclusive, wait=0)), \
+        with lock(self.cache, exclusive=True, wait=0), \
+             patch.object(adapter, '_locked', side_effect=lambda cache, exclusive, wait: lock(cache, exclusive, wait=0)), \
              patch.object(adapter.subprocess, 'run') as proc:
             for lang, message in [('zh', '正忙'), ('en', 'busy')]:
                 with patch.object(sys.modules['hermes_cli.config'], 'load_config',
@@ -73,6 +73,36 @@ class AdapterTests(unittest.TestCase):
             assert 'static let value' in source.read_text()
             args[-1].touch(mode=0o700)
         return SimpleNamespace(stdout='ok')
+
+    def test_private_module_cache(self):
+        modules = self.cache/'swift-modules'
+        with patch.object(adapter.subprocess, 'run', side_effect=self.compiler) as proc:
+            self.assertEqual(adapter.quota(), 'ok')
+            compile_call, run_call = proc.call_args_list
+            args = compile_call.args[0]
+            self.assertIn('-module-cache-path', args)
+            self.assertEqual(Path(args[args.index('-module-cache-path') + 1]), modules)
+            self.assertEqual(compile_call.kwargs['env']['CLANG_MODULE_CACHE_PATH'], str(modules))
+            self.assertEqual(modules.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(run_call.kwargs['timeout'], 28)
+
+    def test_module_cache_link_refused(self):
+        (self.cache/'swift-modules').symlink_to(self.folder)
+        with patch.object(adapter.subprocess, 'run', side_effect=self.compiler) as proc:
+            self.assertIn('could not', adapter.quota())
+            proc.assert_not_called()
+
+    def test_custom_query_budget(self):
+        # A provider with a longer timeout must also extend the outer process budget.
+        root = Path(__file__).parent
+        for name in ('plugin.yaml', 'Format.swift', 'MCP.swift', 'AgentQuota.swift'):
+            (self.folder/name).write_bytes((root/name).read_bytes())
+        source = (root/'build_support.py').read_text().replace('AGY_SECONDS = 22', 'AGY_SECONDS = 35')
+        (self.folder/'build_support.py').write_text(source)
+        with patch.object(adapter, '__file__', str(self.folder/'__init__.py')), \
+             patch.object(adapter.subprocess, 'run', side_effect=self.compiler) as proc:
+            self.assertEqual(adapter.quota(), 'ok')
+            self.assertEqual(proc.call_args.kwargs['timeout'], 39)
 
     def test_cache(self):
         for i in range(3):

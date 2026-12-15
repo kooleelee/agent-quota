@@ -2,14 +2,14 @@ import Foundation
 import Darwin
 import os
 
-public enum ProcessRunnerError: Error, Sendable {
+enum ProcessRunnerError: Error, Sendable {
     case launchFailed
     case timeout
     case cancelled
     case outputLimitExceeded
 }
 
-/// Seconds on the system uptime clock, which stops while the Mac sleeps (C-06). Run deadlines measured with it match
+/// Seconds on the system uptime clock, which stops while the Mac sleeps. Run deadlines measured with it match
 /// the `DispatchTime`-based timeout timers, so a run spanning a long sleep is not killed as "timed out" right after wake
 /// (wall-clock `Date` would count the sleep).
 enum UptimeClock {
@@ -18,13 +18,13 @@ enum UptimeClock {
     }
 }
 
-public struct ProcessResult: Sendable {
-    public let exitCode: Int32
-    public let stdout: Data
-    public let stderr: Data
-    public let stderrTruncated: Bool
+struct ProcessResult: Sendable {
+    let exitCode: Int32
+    let stdout: Data
+    let stderr: Data
+    let stderrTruncated: Bool
 
-    public init(exitCode: Int32, stdout: Data, stderr: Data, stderrTruncated: Bool = false) {
+    init(exitCode: Int32, stdout: Data, stderr: Data, stderrTruncated: Bool = false) {
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
@@ -33,13 +33,13 @@ public struct ProcessResult: Sendable {
 
     /// Decodes `stderr`, dropping any cut-off trailing token when the 16 KB stderr cap truncated the stream
     /// to avoid classifying a partial token.
-    public var safeStderrText: String {
+    var safeStderrText: String {
         BoundedDataBuffer.safeUTF8Text(from: stderr, truncated: stderrTruncated)
     }
 }
 
 /// Thread-safe bounded byte accumulator backed by OSAllocatedUnfairLock (macOS 13+).
-public final class BoundedDataBuffer: Sendable {
+final class BoundedDataBuffer: Sendable {
     private struct State {
         var data = Data()
         var exceeded = false
@@ -48,14 +48,14 @@ public final class BoundedDataBuffer: Sendable {
     private let maxBytes: Int
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    public init(maxBytes: Int) {
+    init(maxBytes: Int) {
         self.maxBytes = maxBytes
     }
 
     /// Appends up to `maxBytes`. Returns `true` if limit was exceeded.
     @discardableResult
-    public func append(_ chunk: Data) -> Bool {
-        // An empty chunk drops nothing, so it never reports the limit as exceeded (BL-020, INV-BUF).
+    func append(_ chunk: Data) -> Bool {
+        // An empty chunk drops nothing, so it never reports the limit as exceeded.
         guard !chunk.isEmpty else { return false }
         return state.withLock { s in
             let remaining = maxBytes - s.data.count
@@ -93,7 +93,7 @@ public final class BoundedDataBuffer: Sendable {
         }
     }
 
-    public func snapshot() -> (data: Data, exceeded: Bool) {
+    func snapshot() -> (data: Data, exceeded: Bool) {
         state.withLock { ($0.data, $0.exceeded) }
     }
 
@@ -122,9 +122,9 @@ public final class BoundedDataBuffer: Sendable {
 
 /// Thread-safe lifecycle coordinator for a `Process`.
 /// Separates logical completion (`reason == .completed`) from OS process termination (`signaled`/`reaped`)
-/// so interactive servers (like `codex app-server`) are still actively terminated and reaped (R2-01, R2-03).
-public final class ProcessTerminationGuard: Sendable {
-    public enum StopReason: Equatable, Sendable {
+/// so interactive servers (like `codex app-server`) are still actively terminated and reaped.
+final class ProcessTerminationGuard: Sendable {
+    enum StopReason: Equatable, Sendable {
         case none
         case completed
         case timeout
@@ -144,17 +144,17 @@ public final class ProcessTerminationGuard: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let process: Process
 
-    public init(process: Process) {
+    init(process: Process) {
         self.process = process
     }
 
-    public var stopReason: StopReason {
+    var stopReason: StopReason {
         state.withLock { $0.reason }
     }
 
     /// Records the started PID atomically. If `abort(reason:)` already fired before `process.run()` completed
-    /// (pre-start cancellation/timeout race, R2-03), immediately triggers termination.
-    public func markStarted() {
+    /// (pre-start cancellation/timeout race), immediately triggers termination.
+    func markStarted() {
         let shouldTerminatePid: pid_t? = state.withLock { s in
             s.started = true
             s.pid = process.processIdentifier
@@ -169,9 +169,9 @@ public final class ProcessTerminationGuard: Sendable {
         }
     }
 
-    /// Marks logical completion without suppressing process termination in `ensureReaped()` (R2-01).
+    /// Marks logical completion without suppressing process termination in `ensureReaped()`.
     @discardableResult
-    public func markLogicalCompletion() -> Bool {
+    func markLogicalCompletion() -> Bool {
         state.withLock { s in
             if s.reason == .none {
                 s.reason = .completed
@@ -182,7 +182,7 @@ public final class ProcessTerminationGuard: Sendable {
     }
 
     /// Requests termination once for the given abort reason. Safe to call from any thread before or after start.
-    public func abort(reason: StopReason) {
+    func abort(reason: StopReason) {
         let targetPid: pid_t? = state.withLock { s in
             if s.reason == .none {
                 s.reason = reason
@@ -196,8 +196,8 @@ public final class ProcessTerminationGuard: Sendable {
         }
     }
 
-    /// Marks the process as reaped in the kernel immediately after `waitUntilExit()` (R3-06).
-    public func markReaped() {
+    /// Marks the process as reaped in the kernel immediately after `waitUntilExit()`.
+    func markReaped() {
         state.withLock { s in
             s.reaped = true
             s.killToken &+= 1
@@ -225,7 +225,7 @@ public final class ProcessTerminationGuard: Sendable {
 
     /// Ensures the child process exits cleanly (with optional brief grace window for stdin EOF),
     /// escalates to SIGTERM -> SIGKILL if needed, cancels any delayed kill, and reaps via `waitUntilExit()`.
-    public func ensureReaped(gracePeriodSeconds: TimeInterval = 0.0) {
+    func ensureReaped(gracePeriodSeconds: TimeInterval = 0.0) {
         let info: (started: Bool, pid: pid_t, alreadyReaped: Bool) = state.withLock {
             ($0.started, $0.pid, $0.reaped)
         }
@@ -269,17 +269,17 @@ public final class ProcessTerminationGuard: Sendable {
     }
 }
 
-public enum ProcessRunner {
-    public static let defaultMaxStdoutBytes = 1_048_576 // 1 MB
-    public static let defaultMaxStderrBytes = 16_384    // 16 KB
+enum ProcessRunner {
+    static let defaultMaxStdoutBytes = 1_048_576 // 1 MB
+    static let defaultMaxStderrBytes = 16_384    // 16 KB
 
     /// Disables SIGPIPE on a file descriptor (macOS F_SETNOSIGPIPE).
-    public static func disableSIGPIPE(on fd: Int32) {
+    static func disableSIGPIPE(on fd: Int32) {
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
     }
 
     /// Keep Codex and Antigravity out of the caller’s project. Claude uses a private empty directory.
-    public static let neutralWorkingDirectory = "/"
+    static let neutralWorkingDirectory = "/"
 
     /// Runs a blocking subprocess `body` on a utility thread. Cancelling the calling Task aborts the child through
     /// `terminationGuard`; the body sees the stop reason and unwinds. Shared by one-shot runs and the Codex session.
@@ -306,7 +306,7 @@ public enum ProcessRunner {
     }
 
     /// Runs a one-shot CLI command with bounded stdout/stderr capture, timeout, and Swift Task cancellation.
-    public static func runOneShot(
+    static func runOneShot(
         executablePath: String,
         arguments: [String],
         environment: [String: String],
@@ -353,7 +353,7 @@ public enum ProcessRunner {
         maxStdoutBytes: Int,
         maxStderrBytes: Int
     ) throws -> ProcessResult {
-        // Check pre-start cancellation before launching child process (R2-03).
+        // Check pre-start cancellation before launching child process.
         if terminationGuard.stopReason == .cancelled {
             throw ProcessRunnerError.cancelled
         }
@@ -364,7 +364,7 @@ public enum ProcessRunner {
         var stderrFD = stderrPipe.fileHandleForReading.fileDescriptor
 
         defer {
-            // Reap child BEFORE closing read handles; single-threaded poll loop has already exited (R4-06).
+            // Reap child BEFORE closing read handles; single-threaded poll loop has already exited.
             terminationGuard.ensureReaped()
             try? stdoutPipe.fileHandleForReading.close()
             try? stderrPipe.fileHandleForReading.close()
@@ -385,7 +385,7 @@ public enum ProcessRunner {
         let timeoutWork = armTimeout(timeoutSeconds, for: terminationGuard)
         defer { timeoutWork.cancel() }
 
-        // Single-threaded Darwin.poll() loop over both pipes before waitUntilExit() (R4-06).
+        // Single-threaded Darwin.poll() loop over both pipes before waitUntilExit().
         // Eliminates async readabilityHandler vs close() fd races while bounding post-exit grandchild drain.
         var readBuf = [UInt8](repeating: 0, count: 16_384)
         var postExitDeadline: TimeInterval?
@@ -464,7 +464,7 @@ public enum ProcessRunner {
 
         if terminationGuard.stopReason == .none {
             process.waitUntilExit()
-            // Cancel timeout and mark PID reaped immediately so no late abort can signal a reused PID (R3-06).
+            // Cancel timeout and mark PID reaped immediately so no late abort can signal a reused PID.
             timeoutWork.cancel()
             terminationGuard.markReaped()
             _ = terminationGuard.markLogicalCompletion()

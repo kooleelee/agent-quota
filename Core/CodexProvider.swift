@@ -1,55 +1,24 @@
 import Foundation
 import Darwin
 
-public struct CodexProvider: UsageProvider, Sendable {
-    public let id: ProviderID = .codex
-    public let timeoutSeconds: TimeInterval
-    public let customExecutablePath: String?
-    public let clientVersion: String
-    let allowTempExecutableForTesting: Bool
+struct CodexProvider: UsageProvider, Sendable {
+    let id: ProviderID = .codex
+    private let timeoutSeconds = QueryBudget.codex
+    let clientVersion: String
 
     private static let maxLineBytes = 262_144          // 256 KB per JSON-RPC line
     private static let maxTotalStdoutBytes = 1_048_576 // 1 MB total stdout
     private static let maxLines = 500
 
-    public init(
-        timeoutSeconds: TimeInterval = 20,
-        customExecutablePath: String? = nil,
-        clientVersion: String? = nil
-    ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.customExecutablePath = customExecutablePath
-        self.clientVersion = clientVersion
-            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-            ?? "1.0.0"
-        self.allowTempExecutableForTesting = false
-    }
-
-    init(
-        timeoutSeconds: TimeInterval = 20,
-        testExecutablePath: String,
-        clientVersion: String = "1.0.0-test"
-    ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.customExecutablePath = testExecutablePath
-        self.clientVersion = clientVersion
-        self.allowTempExecutableForTesting = true
-    }
-
-    public func fetch() async throws -> ProviderSnapshot {
-        guard let resolved = CLIEnvironment.resolveProviderExecutable(
-            named: "codex",
-            customPath: customExecutablePath,
-            allowTempForTesting: allowTempExecutableForTesting
-        ) else {
+    func fetch() async throws -> ProviderSnapshot {
+        guard let resolved = CLIEnvironment.resolveProviderExecutable(named: id.cliName) else {
             throw ProviderError(provider: .codex, kind: .cliNotFound)
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: resolved.executablePath)
         process.arguments = ["app-server", "--stdio"]
-        process.environment = try CLIEnvironment.providerEnvironment(.codex, extraSafePathDirs: resolved.extraSafePathDirs,
-                                                                       allowTempForTesting: allowTempExecutableForTesting)
+        process.environment = try CLIEnvironment.providerEnvironment(id, extraSafePathDirs: resolved.extraSafePathDirs)
         process.currentDirectoryURL = URL(fileURLWithPath: ProcessRunner.neutralWorkingDirectory, isDirectory: true)
 
         let terminationGuard = ProcessTerminationGuard(process: process)
@@ -63,7 +32,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         process: Process,
         terminationGuard: ProcessTerminationGuard
     ) throws -> ProviderSnapshot {
-        // Check pre-start cancellation before spawning child (R2-03).
+        // Check pre-start cancellation before spawning child.
         if terminationGuard.stopReason == .cancelled {
             throw ProviderError(provider: .codex, kind: .cancelled)
         }
@@ -78,7 +47,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         // Prevent SIGPIPE termination if codex exits before stdin writes complete.
         ProcessRunner.disableSIGPIPE(on: stdinPipe.fileHandleForWriting.fileDescriptor)
 
-        // Synchronously drain stderr alongside stdout via poll() to eliminate async readabilityHandler races (R3-08).
+        // Synchronously drain stderr alongside stdout via poll() to eliminate async readabilityHandler races.
         let stderrBuffer = BoundedDataBuffer(maxBytes: ProcessRunner.defaultMaxStderrBytes)
         let stdoutFD = stdoutPipe.fileHandleForReading.fileDescriptor
         var stderrFD: Int32 = stderrPipe.fileHandleForReading.fileDescriptor
@@ -129,7 +98,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             let drainDeadline = min(deadline, UptimeClock.now() + maxSeconds)
             var buf = [UInt8](repeating: 0, count: 4096)
             while stderrFD >= 0 {
-                // Loop-head invariants: enforce the uptime deadline and abort stopReason even under continuous stderr writes (R4-04).
+                // Loop-head invariants: enforce the uptime deadline and abort stopReason even under continuous stderr writes.
                 if UptimeClock.now() >= drainDeadline { break }
                 let reason = terminationGuard.stopReason
                 if reason != .none && reason != .completed { break }
@@ -177,7 +146,7 @@ public struct CodexProvider: UsageProvider, Sendable {
                 try stdinPipe.fileHandleForWriting.write(contentsOf: framed)
             } catch {
                 try? stdinPipe.fileHandleForWriting.close()
-                // Surface timeout/cancel/limit aborts before classifying EPIPE as processFailed (R4-05).
+                // Surface timeout/cancel/limit aborts before classifying EPIPE as processFailed.
                 try throwIfAborted()
                 drainStderrBounded()
                 terminationGuard.ensureReaped(gracePeriodSeconds: 0.15)
@@ -310,7 +279,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         try throwIfAborted()
         drainStderrBounded()
         terminationGuard.ensureReaped(gracePeriodSeconds: 0.15)
-        // Re-check after the grace/reap window so a timeout/cancel arriving during exit isn't misclassified (PC-02).
+        // Re-check after the grace/reap window so a timeout/cancel arriving during exit isn't misclassified.
         try throwIfAborted()
         let stderrText = stderrBuffer.safeUTF8Text()
         throw ProviderError.classifyFailure(
@@ -320,12 +289,12 @@ public struct CodexProvider: UsageProvider, Sendable {
 
     // MARK: - Pure Testable JSON-RPC Parsers (Typed Codable — Immune to CFBoolean Confusion)
 
-    public enum RPCLineOutcome: Equatable, Sendable {
+    enum RPCLineOutcome: Equatable, Sendable {
         case initializeOK
         case rateLimits(ProviderSnapshot)
     }
 
-    public static func parseJSONRPCLine(
+    static func parseJSONRPCLine(
         _ lineData: Data,
         decoder: JSONDecoder = JSONDecoder()
     ) throws -> RPCLineOutcome? {
@@ -389,48 +358,16 @@ public struct CodexProvider: UsageProvider, Sendable {
         for (key, snap) in entries.prefix(Sanitizer.maxGroupsPerProvider) {
             var windows: [QuotaWindow] = []
             if let primary = snap.primary {
-                windows.append(
-                    buildWindow(
-                        primary,
-                        id: "\(key)-primary",
-                        defaultLabel: "5小时额度",
-                        defaultShort: "5小时"
-                    )
-                )
+                windows.append(buildWindow(primary, fallback: .hours(5)))
             }
             if let secondary = snap.secondary {
-                windows.append(
-                    buildWindow(
-                        secondary,
-                        id: "\(key)-secondary",
-                        defaultLabel: "每周额度",
-                        defaultShort: "每周"
-                    )
-                )
+                windows.append(buildWindow(secondary, fallback: .days(7)))
             }
             guard !windows.isEmpty else { continue }
 
-            let title: String
-            let shortTitle: String
-            if key == "codex" {
-                title = "Codex 主额度"
-                shortTitle = "Codex"
-            } else if let name = snap.limitName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-                title = name
-                shortTitle = name
-            } else {
-                title = key
-                shortTitle = key
-            }
-
-            groups.append(
-                QuotaGroup(
-                    id: "codex-\(key)",
-                    title: title,
-                    shortTitle: shortTitle,
-                    windows: windows
-                )
-            )
+            let name = snap.limitName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = key == "codex" ? "Codex" : (name.isEmpty ? key : name)
+            groups.append(QuotaGroup(shortTitle: title, windows: windows))
         }
 
         guard !groups.isEmpty else {
@@ -440,56 +377,27 @@ public struct CodexProvider: UsageProvider, Sendable {
         return ProviderSnapshot(groups: groups)
     }
 
-    private static func buildWindow(
-        _ dto: CodexRateLimitWindowDTO,
-        id: String,
-        defaultLabel: String,
-        defaultShort: String
-    ) -> QuotaWindow {
-        let clampedUsed = dto.usedPercent.isFinite ? min(max(dto.usedPercent, 0.0), 100.0) : 100.0
-        let remainingFraction = QuotaWindow.clampFraction((100.0 - clampedUsed) / 100.0)
-        // A zero or negative duration carries no information: treat it as missing (BL-020, INV-5H).
-        let minutes = dto.windowDurationMins.flatMap { $0 > 0 ? $0 : nil }
-        let (label, shortLabel) = labelsForDuration(
-            minutes,
-            defaultLabel: defaultLabel,
-            defaultShort: defaultShort
-        )
-
+    private static func buildWindow(_ dto: CodexRateLimitWindowDTO, fallback: QuotaPeriod) -> QuotaWindow {
+        let used = dto.usedPercent.isFinite ? min(max(dto.usedPercent, 0), 100) : 100
+        let remaining = (100 - used) / 100
         return QuotaWindow(
-            id: id,
-            label: label,
-            shortLabel: shortLabel,
-            remainingFraction: remainingFraction,
-            resetState: QuotaWindow.resetState(epoch: dto.resetsAt, remainingFraction: remainingFraction),
-            windowMinutes: minutes
+            period: period(minutes: dto.windowDurationMins, fallback: fallback),
+            remainingFraction: remaining,
+            resetState: QuotaWindow.resetState(epoch: dto.resetsAt, remainingFraction: remaining)
         )
     }
 
-    private static func labelsForDuration(
-        _ mins: Int?,
-        defaultLabel: String,
-        defaultShort: String
-    ) -> (String, String) {
-        guard let mins, mins > 0 else { return (defaultLabel, defaultShort) }
-        switch mins {
-        case 290...310:
-            return ("5小时额度", "5小时")
-        case 1400...1480:
-            return ("每日额度", "每日")
-        case 10000...10200:
-            return ("每周额度", "每周")
+    // Codex sometimes reports approximate standard windows. Preserve unusual durations exactly.
+    static func period(minutes: Int?, fallback: QuotaPeriod) -> QuotaPeriod {
+        guard let minutes, minutes > 0 else { return fallback }
+        switch minutes {
+        case 290...310: return .hours(5)
+        case 1400...1480: return .days(1)
+        case 10000...10200: return .days(7)
         default:
-            if mins >= 1440 && mins % 1440 == 0 {
-                let d = mins / 1440
-                return ("\(d)天额度", "\(d)天")
-            } else if mins >= 60 && mins % 60 == 0 {
-                let h = mins / 60
-                return ("\(h)小时额度", "\(h)小时")
-            }
-            // A known but unusual length gets its own name: the 5-hour / weekly defaults would contradict
-            // `windowMinutes` (a 45-minute window labelled 5 hours, BL-020 INV-5H).
-            return ("\(mins)分钟额度", "\(mins)分钟")
+            if minutes.isMultiple(of: 1440) { return .days(minutes / 1440) }
+            if minutes.isMultiple(of: 60) { return .hours(minutes / 60) }
+            return .minutes(minutes)
         }
     }
 }

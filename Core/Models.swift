@@ -2,12 +2,12 @@ import Foundation
 
 // MARK: - Provider Identity & Protocol
 
-public enum ProviderID: String, CaseIterable, Hashable, Sendable {
+enum ProviderID: String, Hashable, Sendable {
     case codex
     case claudeCode
     case antigravity
 
-    public var displayName: String {
+    var displayName: String {
         switch self {
         case .codex: return "Codex"
         case .claudeCode: return "Claude Code"
@@ -15,7 +15,7 @@ public enum ProviderID: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var cliName: String {
+    var cliName: String {
         switch self {
         case .codex: return "codex"
         case .claudeCode: return "claude"
@@ -23,7 +23,7 @@ public enum ProviderID: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var loginHint: String {
+    var loginHint: String {
         switch self {
         case .codex: return "codex login"
         case .claudeCode: return "claude auth login"
@@ -33,46 +33,38 @@ public enum ProviderID: String, CaseIterable, Hashable, Sendable {
 
 }
 
-public protocol UsageProvider: Sendable {
+protocol UsageProvider: Sendable {
     var id: ProviderID { get }
     func fetch() async throws -> ProviderSnapshot
 }
 
-public enum QuotaResetState: Equatable, Sendable {
+enum QuotaResetState: Equatable, Sendable {
     case untouched
     case scheduled(Date)
     case unknown
 }
 
-public struct QuotaWindow: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let label: String
-    public let shortLabel: String
-    /// Remaining quota fraction in 0.0 ... 1.0 (sanitized to finite values)
-    public let remainingFraction: Double
-    public let resetState: QuotaResetState
-    public let windowMinutes: Int?
+enum QuotaPeriod: Equatable, Sendable {
+    case minutes(Int), hours(Int), days(Int), unknown
+}
 
-    public init(
-        id: String,
-        label: String,
-        shortLabel: String,
-        remainingFraction: Double,
-        resetState: QuotaResetState,
-        windowMinutes: Int? = nil
-    ) {
-        self.id = Sanitizer.sanitizeText(id, maxLength: 64)
-        self.label = Sanitizer.sanitizeText(label, maxLength: 48)
-        self.shortLabel = Sanitizer.sanitizeText(shortLabel, maxLength: 16)
+struct QuotaWindow: Equatable, Sendable {
+    let period: QuotaPeriod
+    let caption: String
+    let remainingFraction: Double
+    let resetState: QuotaResetState
+
+    init(period: QuotaPeriod, caption: String = "", remainingFraction: Double, resetState: QuotaResetState) {
+        self.period = period
+        self.caption = Sanitizer.sanitizeText(caption, maxLength: 16)
         self.remainingFraction = Self.clampFraction(remainingFraction)
         self.resetState = resetState
-        self.windowMinutes = windowMinutes
     }
 
     /// Only infer an untouched window if the timestamp is missing.
-    public static let fullQuotaThreshold = 0.999
+    static let fullQuotaThreshold = 0.999
 
-    /// The reset rule all three providers share (V-08, R2-22): no reset time, or the 1970 placeholder, means
+    /// The reset rule all three providers share: no reset time, or the 1970 placeholder, means
     /// untouched only when the window is actually full; a plausible date is scheduled; anything else is unknown.
     static func resetState(epoch: Double?, remainingFraction: Double) -> QuotaResetState {
         guard let epoch, epoch.isFinite, epoch > Sanitizer.minValidEpochSeconds else {
@@ -90,50 +82,40 @@ public struct QuotaWindow: Identifiable, Equatable, Sendable {
         return (try? Date(trimmed, strategy: isoWithFraction)) ?? (try? Date(trimmed, strategy: Date.ISO8601FormatStyle()))
     }
 
-    public static func clampFraction(_ raw: Double) -> Double {
+    static func clampFraction(_ raw: Double) -> Double {
         guard raw.isFinite else { return 0.0 }
         return min(max(raw, 0.0), 1.0)
     }
 
-    public var remainingPercent: Int {
+    var remainingPercent: Int {
         Int((remainingFraction * 100.0).rounded())
     }
 
 }
 
-public struct QuotaGroup: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let title: String
-    public let shortTitle: String
-    public let windows: [QuotaWindow]
+struct QuotaGroup: Equatable, Sendable {
+    static let titleLimit = 24
+    let shortTitle: String
+    let windows: [QuotaWindow]
 
-    public init(
-        id: String,
-        title: String,
-        shortTitle: String? = nil,
-        windows: [QuotaWindow]
-    ) {
-        let cleanTitle = Sanitizer.sanitizeText(title, maxLength: 64)
-        self.id = Sanitizer.sanitizeText(id, maxLength: 64)
-        self.title = cleanTitle
-        self.shortTitle = Sanitizer.sanitizeText(shortTitle ?? cleanTitle, maxLength: 24)
+    init(shortTitle: String, windows: [QuotaWindow]) {
+        self.shortTitle = Sanitizer.sanitizeText(shortTitle, maxLength: Self.titleLimit)
         self.windows = Array(windows.prefix(Sanitizer.maxWindowsPerGroup))
     }
-
 }
 
-public struct ProviderSnapshot: Equatable, Sendable {
-    public let groups: [QuotaGroup]
-    public let usingOverage: Bool
+struct ProviderSnapshot: Equatable, Sendable {
+    let groups: [QuotaGroup]
+    let usingOverage: Bool
 
-    public init(groups: [QuotaGroup], usingOverage: Bool = false) {
+    init(groups: [QuotaGroup], usingOverage: Bool = false) {
         self.groups = Array(groups.prefix(Sanitizer.maxGroupsPerProvider))
         self.usingOverage = usingOverage
     }
 }
 
 // Errors may cross a task boundary; never retain provider output in them.
-public enum ProviderErrorKind: String, Equatable, Sendable {
+enum ProviderErrorKind: String, Equatable, Sendable {
     case cliNotFound
     case invalidConfiguration
     case authRequired
@@ -146,9 +128,9 @@ public enum ProviderErrorKind: String, Equatable, Sendable {
     case paused
 }
 
-public struct ProviderError: Error, Equatable, Sendable {
-    public let provider: ProviderID
-    public let kind: ProviderErrorKind
+struct ProviderError: Error, Equatable, Sendable {
+    let provider: ProviderID
+    let kind: ProviderErrorKind
 
     private static let http401Regex = try? NSRegularExpression(
         pattern: #"(?i)(\bhttp[^\s]{0,12}\s+401\b|\bstatus(?:\s*code)?\s*[:=]?\s*401\b|\b401\s+unauthorized\b)"#
@@ -187,7 +169,7 @@ public struct ProviderError: Error, Equatable, Sendable {
             || lower.contains("run /login")
             || lower.contains("token revoked")
             || lower.contains("reached its time limit")
-            // Codex `account/rateLimits/read` when logged out / signed in with an API key only (BL-026). Kept exact:
+            // Codex `account/rateLimits/read` when logged out / signed in with an API key only. Kept exact:
             // a bare "authentication required" also appears in `proxy authentication required (HTTP 407)`.
             || lower.contains("account authentication required")
             || lower.contains("chatgpt authentication required")
@@ -230,54 +212,30 @@ public struct ProviderError: Error, Equatable, Sendable {
     }
 }
 
-public enum AgentQuotaIdentity {
-    public static let slug = "agent-quota"
-    public static let defaultBundleIdentifier = "com.koolee." + slug
+enum AgentQuotaIdentity {
+    static let slug = "agent-quota"
+    static let claudeDirectory = "com.koolee." + slug + ".claude-cli"
 }
 
-public enum Sanitizer {
-    public static let maxGroupsPerProvider = 16
-    public static let maxWindowsPerGroup = 8
+enum Sanitizer {
+    static let maxGroupsPerProvider = 16
+    static let maxWindowsPerGroup = 8
     /// Reasonable Unix timestamp bounds: 1970-01-02 .. 2100-01-01
-    public static let minValidEpochSeconds: Double = 86_400
-    public static let maxValidEpochSeconds: Double = 4_102_444_800
+    static let minValidEpochSeconds: Double = 86_400
+    static let maxValidEpochSeconds: Double = 4_102_444_800
 
     private static let csiRegex = try? NSRegularExpression(pattern: #"\x1B\[[0-?]*[ -/]*[@-~]"#)
     private static let oscRegex = try? NSRegularExpression(pattern: #"\x1B\][^\x07\x1B]*(\x07|\x1B\\)"#)
-    /// Validates a reverse-DNS bundle identifier for the private CLI working directory.
-    public static func validatedBundleIdentifier(
-        _ raw: String? = Bundle.main.bundleIdentifier,
-        fallback: String = AgentQuotaIdentity.defaultBundleIdentifier
-    ) -> String {
-        guard let candidate = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !candidate.isEmpty,
-              candidate.count <= 128,
-              !candidate.contains(".."),
-              !candidate.hasPrefix("."),
-              !candidate.hasSuffix(".")
-        else {
-            return fallback
-        }
-        let valid = candidate.unicodeScalars.allSatisfy { s in
-            (s.value >= 0x30 && s.value <= 0x39) // 0-9
-            || (s.value >= 0x41 && s.value <= 0x5A) // A-Z
-            || (s.value >= 0x61 && s.value <= 0x7A) // a-z
-            || s.value == 0x2E // .
-            || s.value == 0x2D // -
-        }
-        return valid ? candidate : fallback
-    }
-
-    public static func isValidEpoch(_ seconds: Double) -> Bool {
+    static func isValidEpoch(_ seconds: Double) -> Bool {
         seconds.isFinite && seconds > minValidEpochSeconds && seconds < maxValidEpochSeconds
     }
 
     /// Strips ANSI, C0/C1 controls, line separators (U+2028/U+2029), and BiDi controls,
-    /// collapses whitespace/newlines without bypassing `maxLength` (R2-05), and truncates by Character.
-    /// The result is a fixed point: sanitizing it again changes nothing (BL-020, INV-TEXT-4).
-    public static func sanitizeText(_ input: String, maxLength: Int) -> String {
+    /// collapses whitespace/newlines without bypassing `maxLength`, and truncates by Character.
+    /// The result is a fixed point: sanitizing it again changes nothing.
+    static func sanitizeText(_ input: String, maxLength: Int) -> String {
         guard maxLength > 0, !input.isEmpty else { return "" }
-        // Fast path: pure ASCII without ESC avoids ANSI regexes and Unicode grapheme iteration completely (BL-025).
+        // Fast path: pure ASCII without ESC avoids ANSI regexes and Unicode grapheme iteration completely.
         // By UAX #29, printable ASCII (0x20...0x7E) never merges into adjacent clusters, so one UTF-8 pass is exact
         // and already a fixed point.
         let utf8 = input.utf8
@@ -340,7 +298,7 @@ public enum Sanitizer {
         var cleaned = ""
         cleaned.reserveCapacity(min(withoutANSI.utf8.count, maxLength))
         var count = 0
-        var lastWasSpace = true // skips leading whitespace so maxLength isn't wasted (R2-05)
+        var lastWasSpace = true // skips leading whitespace so maxLength isn't wasted
         var sawNonASCII = false
         var sawSpaceOrControl = false
 
@@ -391,7 +349,7 @@ public enum Sanitizer {
         return (cleaned, !(sawNonASCII && sawSpaceOrControl))
     }
 
-    public static func stripANSI(_ input: String) -> String {
+    static func stripANSI(_ input: String) -> String {
         guard input.contains("\u{1B}") else { return input }
         var result = input
         if let csiRegex {
@@ -407,7 +365,7 @@ public enum Sanitizer {
 
 }
 
-public enum QuotaFormatter {
+enum QuotaFormatter {
     private static let maxSafeIntervalSeconds: Double = 365.0 * 100.0 * 86_400.0
 
     /// Clamp finite deltas before converting to seconds.
@@ -417,7 +375,7 @@ public enum QuotaFormatter {
         return Int(clamped.rounded(.towardZero))
     }
 
-    public static func formatShortCountdown(for state: QuotaResetState, now: Date = Date()) -> String {
+    static func formatShortCountdown(for state: QuotaResetState, now: Date = Date()) -> String {
         switch state {
         case .untouched:
             return "Full"

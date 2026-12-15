@@ -63,30 +63,37 @@ private func clock(_ short: String) -> String? {
     return pair(unit == "m" ? 0 : major) + "𝚑 " + pair(unit == "m" ? major : minor) + "𝚖"
 }
 
-// A scoped weekly name is display text, never a period (even if it looks like one).
-private extension QuotaWindow {
-    var isScopedWeek: Bool { id.hasPrefix("claude-7d-") }
+// Sanitization and truncation can turn distinct names into the same heading.
+func groupTitles(_ groups: [QuotaGroup]) -> [String] {
+    let names = groups.map(\.shortTitle)
+    var reserved = Set(names)
+    guard reserved.count < names.count else { return names }
+    let counts = Dictionary(grouping: names, by: { $0 }).mapValues(\.count)
+    return names.map { name in
+        guard counts[name] != 1 else { return name }
+        var n = 1
+        while true {
+            let suffix = " (\(n))"
+            let title = String(name.prefix(QuotaGroup.titleLimit - suffix.count)) + suffix
+            if reserved.insert(title).inserted { return title }
+            n += 1
+        }
+    }
 }
 
 func periodLabel(_ w: QuotaWindow) -> String {
-    if !w.isScopedWeek, let standard = ["5小时":"𝟻𝚑", "每周":"𝟽𝚍", "每日":"𝟷𝚍"][w.shortLabel] { return standard }
-    if let minutes = w.windowMinutes, minutes > 0 {
-        if minutes.isMultiple(of: 1440) { return mono(String(minutes / 1440)) + "𝚍" }
-        if minutes.isMultiple(of: 60) { return mono(String(minutes / 60)) + "𝚑" }
-        return mono(String(minutes)) + "𝚖"
+    switch w.period {
+    case .days(let n): return mono(String(n)) + "𝚍"
+    case .hours(let n): return mono(String(n)) + "𝚑"
+    case .minutes(let n): return mono(String(n)) + "𝚖"
+    case .unknown: return "??"
     }
-    let raw = w.shortLabel.lowercased()
-    if let unit = raw.last, let suffix = ["d":"𝚍", "h":"𝚑", "m":"𝚖"][String(unit)],
-       let n = Int(raw.dropLast()), n > 0 {
-        return mono(String(n)) + suffix
-    }
-    return "??"
 }
 
 func render(_ w: QuotaWindow, english: Bool = false, terminal: Bool = false, periodWidth: Int = 2) -> String {
     let label = periodLabel(w)
     let period = label + padding(max(0, periodWidth - label.count), terminal: terminal)
-    let prefix = (w.isScopedWeek || label == "??") && !w.shortLabel.isEmpty ? w.shortLabel + "\n" : ""
+    let prefix = w.caption.isEmpty ? "" : w.caption + "\n"
     let short = QuotaFormatter.formatShortCountdown(for: w.resetState)
     let digits = mono(String(w.remainingPercent))
     let percent = padding(3 - digits.count, terminal: terminal) + digits + "%"

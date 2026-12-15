@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from build_support import VERSION, generate_version
+from build_support import VERSION, compile_swift
 
 ROOT = Path(__file__).resolve().parent
 
@@ -23,10 +23,7 @@ class RuntimeTests(unittest.TestCase):
         cls.folder = Path(temp.name).resolve()
         cls.binary = cls.folder/'agent-quota'
         cls.env = dict(HOME=str(cls.folder), TMPDIR=str(cls.folder), PATH='/usr/bin:/bin', LANG='en_US.UTF-8')
-        sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/x for x in ('Format.swift','MCP.swift','AgentQuota.swift')]
-        sources.append(generate_version(cls.folder))
-        subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-D','QUOTA_FIXTURES',
-                        *sources,'-o',cls.binary], check=True, timeout=180)
+        compile_swift(cls.binary, cls.folder, mode='fixtures')
         # Fail before the first query if this isn't the offline binary.
         version = subprocess.check_output([cls.binary,'--version'],env=cls.env,text=True)
         if version.strip() != f'Agent Quota {VERSION} [offline]':
@@ -326,6 +323,58 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         for lang in ('zh', 'en'):
             self.assertIn('5小时\n𝟽𝚍 ', self.invoke(lang).stdout)
 
+    def test_gemini_group_captions(self):
+        long = 'Gemini ' + 'x'*30
+        names = ['Gemini\n\x1b[31mPro\x1b[0m', 'Gemini Pro', long+'A', long+'B']
+        groups = [dict(name=name, buckets=[dict(id='a', window='daily', remaining_fraction=0.5)])
+                  for name in names]
+        self.fixture('agy', json.dumps({'command':{'data':{'groups':groups}}}))
+        report = self.invoke('en').stdout.split('Antigravity (Gemini)')[-1]
+        self.assertNotIn('\x1b', report)
+        self.assertEqual(report.count('% · '), 4)
+        labels = [line for line in report.splitlines() if line.startswith('Gemini')]
+        self.assertEqual(labels, ['Gemini Pro (1)', 'Gemini Pro (2)', long[:20]+' (1)', long[:20]+' (2)'])
+
+    def test_gemini_label_cannot_set_period(self):
+        # A display name is not a duration, even if it matches a legacy label.
+        buckets = [dict(id='a', name='每周', remaining_fraction=0.6)]
+        self.fixture('agy', json.dumps({'command':{'data':{'groups':[{'name':'Gemini','buckets':buckets}]}}}))
+        report = self.invoke('zh').stdout.split('Antigravity (Gemini)')[-1]
+        self.assertIn('每周\n?? ', report)
+        self.assertNotIn('𝟽𝚍', report)
+
+    def test_gemini_padded_periods(self):
+        buckets = [dict(id=w, window=w, remaining_fraction=0.5)
+                   for w in (' 14d ', '\tWEEKLY ', ' Daily\n', ' 5h ')]
+        self.fixture('agy', json.dumps({'command':{'data':{'groups':[{'name':'Gemini','buckets':buckets}]}}}))
+        section = self.invoke('en').stdout.split('Antigravity (Gemini)')[-1]
+        rows = [line.split()[0] for line in section.splitlines() if '% · ' in line]
+        self.assertEqual(rows, ['𝟻𝚑', '𝟷𝚍', '𝟽𝚍', '𝟷𝟺𝚍'])
+
+    def test_fixtures_never_fall_back_to_path(self):
+        decoys = self.folder/'decoys'
+        decoys.mkdir()
+        self.env = dict(self.env, PATH=str(decoys)+':/usr/bin:/bin')
+        names = ('claude', 'codex', 'agy')
+        marker = decoys/'called'
+        for name in names:
+            decoy = decoys/name
+            decoy.write_text('#!/bin/sh\ntouch '+shlex.quote(str(marker))+'\nexit 1\n')
+            decoy.chmod(0o700)
+            sibling = self.folder/name
+            sibling.unlink(missing_ok=True)
+            self.addCleanup(sibling.unlink, missing_ok=True)
+        for state in ('missing', 'not executable'):
+            with self.subTest(state=state):
+                if state == 'not executable':
+                    for name in names:
+                        (self.folder/name).touch(mode=0o600)
+                report = self.invoke('en')
+                self.assertEqual(report.returncode, 0, report.stderr)
+                for name in names:
+                    self.assertIn('Not found: '+name, report.stdout)
+                self.assertFalse(marker.exists())
+
     def test_periods(self):
         buckets = [dict(id=w,window=w,remaining_fraction=n) for w,n in
                    [('daily',0.04),('14d',1),('45m',0.4),('weekly',0.8)]]
@@ -350,9 +399,7 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
 
     def test_swift(self):
         binary = self.folder/'unit-tests'
-        sources = sorted((ROOT/'Core').glob('*.swift'))
-        subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6',*sources,
-                        ROOT/'Format.swift',ROOT/'AgentQuotaTests.swift','-o',binary],check=True,timeout=180)
+        compile_swift(binary, self.folder, mode='unit')
         subprocess.run([binary],check=True,timeout=30)
 
 

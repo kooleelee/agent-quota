@@ -29,7 +29,8 @@ import CoreText
     print("OK: Claude legacy and 2.1.345, progress, scopes, time zones and missing/invalid resets")
  }
  static func main() {
-    precondition(Sanitizer.validatedBundleIdentifier(nil) == "com.koolee.agent-quota")
+    precondition(AgentQuotaIdentity.claudeDirectory == "com.koolee.agent-quota.claude-cli")
+    precondition(AntigravityProvider().timeoutSeconds == 22, "Fixture and production timeouts must match")
     claudeUsage()
     let detail = "connection refused secret-123"
     let failure = ProviderError.classifyFailure(provider: .codex, rawDetail: detail)
@@ -37,14 +38,17 @@ import CoreText
     let safe = Sanitizer.sanitizeText("\u{1b}[31mHello\u{1b}[0m\n\u{202E}world", maxLength: 16)
     precondition(safe == "Hello world")
     precondition(QuotaWindow.clampFraction(.nan) == 0 && !Sanitizer.isValidEpoch(.infinity))
-    for (minutes, label, expected) in [(1440,"每日","𝟷𝚍"),(20160,"14天","𝟷𝟺𝚍"),(45,"45分钟","𝟺𝟻𝚖"),(720,"12小时","𝟷𝟸𝚑")] {
-        let w = QuotaWindow(id:"x", label:label, shortLabel:label, remainingFraction:0.5,
-                            resetState:.unknown, windowMinutes:minutes)
+    for (minutes, expected) in [(1440,"𝟷𝚍"),(20160,"𝟷𝟺𝚍"),(45,"𝟺𝟻𝚖"),(720,"𝟷𝟸𝚑"),
+                                (290,"𝟻𝚑"),(310,"𝟻𝚑"),(311,"𝟹𝟷𝟷𝚖"),(1400,"𝟷𝚍"),(10200,"𝟽𝚍")] {
+        let period = CodexProvider.period(minutes: minutes, fallback: .unknown)
+        let w = QuotaWindow(period: period, remainingFraction: 0.5, resetState: .unknown)
         for terminal in [true,false] {
             let row = render(w, english:true, terminal:terminal)
-            guard row.hasPrefix(expected + " "), !row.contains(label) else { print("FAIL:",row); exit(1) }
+            guard row.hasPrefix(expected + " ") else { print("FAIL:",row); exit(1) }
         }
     }
+    precondition(CodexProvider.period(minutes: nil, fallback: .hours(5)) == .hours(5))
+    precondition(CodexProvider.period(minutes: 0, fallback: .days(7)) == .days(7))
     let scoped = ClaudeCodeProvider.parseUsageText("Current week (Sonnet only): 2% used").windows[0]
     precondition(render(scoped, english:true).hasPrefix("Sonnet\n𝟽𝚍 "))
     precondition(!useEnglish("zh-Hans", ["LANG":"en_US.UTF-8"], ["en"]))
@@ -57,8 +61,8 @@ import CoreText
     print("OK: preference, environment, macOS and English fallback")
     let now = Date()
     func window(_ n: Int, _ weekly: Bool, _ state: QuotaResetState? = nil) -> QuotaWindow {
-        QuotaWindow(id:"x",label:"x",shortLabel:weekly ? "每周" : "5小时", remainingFraction:Double(n)/100,
-                    resetState:state ?? .scheduled(now.addingTimeInterval(weekly ? 183630 : 9270)),windowMinutes:weekly ? 10080 : 300)
+        QuotaWindow(period: weekly ? .days(7) : .hours(5), remainingFraction: Double(n)/100,
+                    resetState: state ?? .scheduled(now.addingTimeInterval(weekly ? 183630 : 9270)))
     }
     let rows = (0...100).flatMap { n in
         [render(window(n,false)), render(window(n,true)), render(window(n,false,.unknown),english:true)]

@@ -1,20 +1,76 @@
-"""Build metadata shared by the installer, isolated Hermes plugin and tests."""
+"""Swift build inputs shared by the installer, isolated Hermes plugin and tests."""
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 # Restrict the one supported unquoted manifest field before using it as a path or Swift literal.
-_fields = re.findall(r'^version[ \t]*:(.*)$', (ROOT/'plugin.yaml').read_text(encoding='utf-8'), re.M)
+MANIFEST = (ROOT/'plugin.yaml').read_bytes()
+_fields = re.findall(r'^version[ \t]*:(.*)$', MANIFEST.decode('utf-8'), re.M)
 if len(_fields) != 1 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', _fields[0].strip()):
     raise ValueError('Expected one version: X.Y.Z in plugin.yaml')
 VERSION = _fields[0].strip()
+
+COMMON = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/'Format.swift']
+SOURCES = COMMON + [ROOT/'MCP.swift', ROOT/'AgentQuota.swift']
+BUILD_TIMEOUT = 150
+CODEX_SECONDS = 20
+CLAUDE_SECONDS = 20
+AUTH_SECONDS = 4
+AGY_SECONDS = 22
+# Providers run in parallel. Leave time for child startup, shutdown and rendering.
+QUERY_TIMEOUT = max(CODEX_SECONDS, CLAUDE_SECONDS + AUTH_SECONDS, AGY_SECONDS) + 4
 
 
 def generate_version(directory):
     path = Path(directory)/'AgentQuotaVersion.swift'
     with path.open('x', encoding='utf-8') as f:
         f.write(f'enum AgentQuotaVersion {{ static let value = "{VERSION}" }}\n')
+        f.write(f'''enum QueryBudget {{
+    static let codex: Double = {CODEX_SECONDS}
+    static let claude: Double = {CLAUDE_SECONDS}
+    static let auth: Double = {AUTH_SECONDS}
+    static let antigravity: Double = {AGY_SECONDS}
+}}
+''')
     return path
+
+
+def module_cache(cache_root, *, create=False):
+    modules = cache_root/'swift-modules'
+    if create:
+        try:
+            modules.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    try:
+        info = modules.lstat()
+    except FileNotFoundError:
+        if create:
+            raise
+        return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError(f'Unsafe Swift module cache / 模块缓存不安全: {modules}')
+    return modules
+
+
+def compile_swift(target, cache_root, *, mode='cli', capture_output=False):
+    """Call only with a validated client directory or a private test directory."""
+    if mode not in ('cli', 'fixtures', 'unit'):
+        raise ValueError('Unknown Swift build mode')
+    modules = module_cache(cache_root, create=True)
+    sources = COMMON + [ROOT/'AgentQuotaTests.swift'] if mode == 'unit' else SOURCES
+    flags = ['-D', 'QUOTA_FIXTURES'] if mode == 'fixtures' else []
+    with tempfile.TemporaryDirectory(dir=target.parent) as stage:
+        env = {'PATH':'/usr/bin:/bin', 'HOME':str(Path.home()), 'TMPDIR':stage,
+               'CLANG_MODULE_CACHE_PATH':str(modules)}
+        subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-module-cache-path', modules,
+                        *flags, *sources, generate_version(stage), '-o', target],
+                       check=True, capture_output=capture_output, cwd=ROOT, env=env, timeout=BUILD_TIMEOUT)
+    target.chmod(0o700)
 
 
 def update_examples(text):

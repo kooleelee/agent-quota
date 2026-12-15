@@ -1,35 +1,10 @@
 import Foundation
 
-public struct AntigravityProvider: UsageProvider, Sendable {
-    public let id: ProviderID = .antigravity
-    public let timeoutSeconds: TimeInterval
-    public let customExecutablePath: String?
-    let allowTempExecutableForTesting: Bool
-
-    public init(
-        timeoutSeconds: TimeInterval = 40,
-        customExecutablePath: String? = nil
-    ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.customExecutablePath = customExecutablePath
-        self.allowTempExecutableForTesting = false
-    }
-
-    init(
-        timeoutSeconds: TimeInterval = 40,
-        testExecutablePath: String
-    ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.customExecutablePath = testExecutablePath
-        self.allowTempExecutableForTesting = true
-    }
-
-    public func fetch() async throws -> ProviderSnapshot {
-        guard let resolved = CLIEnvironment.resolveProviderExecutable(
-            named: "agy",
-            customPath: customExecutablePath,
-            allowTempForTesting: allowTempExecutableForTesting
-        ) else {
+struct AntigravityProvider: UsageProvider, Sendable {
+    let id: ProviderID = .antigravity
+    let timeoutSeconds = QueryBudget.antigravity
+    func fetch() async throws -> ProviderSnapshot {
+        guard let resolved = CLIEnvironment.resolveProviderExecutable(named: id.cliName) else {
             throw ProviderError(provider: .antigravity, kind: .cliNotFound)
         }
 
@@ -48,7 +23,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
 
         guard result.exitCode == 0 else {
             let errText = result.safeStderrText
-            // If stderr is empty, try extracting structured JSON error field from stdout for accurate classification (R2-22).
+            // If stderr is empty, try extracting structured JSON error field from stdout for accurate classification.
             var detail = errText
             if detail.isEmpty, let outText = String(data: result.stdout, encoding: .utf8) {
                 if let extracted = Self.extractLastJSONObject(from: outText),
@@ -57,7 +32,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
                 {
                     detail = env.error ?? env.response ?? ""
                 }
-                // Fall back to plain-text stdout when stderr is empty and stdout has no JSON (R4-15).
+                // Fall back to plain-text stdout when stderr is empty and stdout has no JSON.
                 if detail.isEmpty {
                     detail = outText.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
@@ -81,7 +56,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
 
     // MARK: - Pure Testable Parser
 
-    public static func parseUsageOutput(_ rawText: String) throws -> ProviderSnapshot {
+    static func parseUsageOutput(_ rawText: String) throws -> ProviderSnapshot {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ProviderError(provider: .antigravity, kind: .invalidResponse)
@@ -119,28 +94,21 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         }
 
         let geminiGroups = rawGroups.lazy.filter { !$0.buckets.isEmpty && Self.isGeminiGroupName($0.name) }
-        let groups = geminiGroups.prefix(Sanitizer.maxGroupsPerProvider).enumerated().map { index, group in
+        let groups: [QuotaGroup] = geminiGroups.prefix(Sanitizer.maxGroupsPerProvider).map { group in
             let sortedBuckets = group.buckets.sorted { lhs, rhs in
                 bucketSortOrder(lhs.window) < bucketSortOrder(rhs.window)
             }
-            let windows: [QuotaWindow] = sortedBuckets.prefix(Sanitizer.maxWindowsPerGroup).enumerated().map { wIdx, bucket in
-                let (label, shortLabel, minutes) = windowMeta(for: bucket)
-                let clamped = QuotaWindow.clampFraction(bucket.remainingFraction)
-                let resetState = parseResetTime(bucket.resetTime, remainingFraction: clamped)
+            let windows = sortedBuckets.prefix(Sanitizer.maxWindowsPerGroup).map { bucket in
+                let period = period(for: bucket.window)
+                let remaining = QuotaWindow.clampFraction(bucket.remainingFraction)
                 return QuotaWindow(
-                    id: "\(bucket.id)-\(wIdx)",
-                    label: label,
-                    shortLabel: shortLabel,
-                    remainingFraction: clamped,
-                    resetState: resetState,
-                    windowMinutes: minutes
+                    period: period,
+                    caption: period == .unknown ? (bucket.window ?? bucket.name ?? bucket.id) : "",
+                    remainingFraction: remaining,
+                    resetState: parseResetTime(bucket.resetTime, remainingFraction: remaining)
                 )
             }
-            return QuotaGroup(
-                id: "agy-group-\(index)",
-                title: group.name,
-                windows: windows
-            )
+            return QuotaGroup(shortTitle: group.name, windows: windows)
         }
 
         guard !groups.isEmpty else {
@@ -150,13 +118,13 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         return ProviderSnapshot(groups: groups)
     }
 
-    /// Resilient JSON extractor immune to stray quotes or unmatched `{` in preceding log lines (R2-21).
+    /// Resilient JSON extractor immune to stray quotes or unmatched `{` in preceding log lines.
     static func extractLastJSONObject(from text: String) -> String? {
         let decoder = JSONDecoder()
 
         // 1. Fast path: if the final non-empty line is itself a single-line JSON envelope, return it directly.
         // Never return an earlier single-line log object (e.g. `{"status":"starting"}`) over a later pretty-printed
-        // multi-line JSON payload (BL-025, INV-PARSE-AGY): let Step 2 find all objects in order and pick the last.
+        // multi-line JSON payload: let Step 2 find all objects in order and pick the last.
         let lines = text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
         if let lastLine = lines.last {
             let trimmedLine = lastLine.trimmingCharacters(in: .whitespaces)
@@ -210,7 +178,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
 
         // Validate candidates with JSONDecoder + hasPayload. When `depth > 0` at EOF an unclosed `{` in a log line
         // poisoned the remainder of the scan, so an earlier candidate (e.g. `{"status":"starting"}`) must NOT preempt
-        // Step 3 from finding the real JSON object at the end of `text` (BL-025, INV-PARSE-AGY).
+        // Step 3 from finding the real JSON object at the end of `text`.
         if depth == 0 {
             for candidate in candidates.reversed() {
                 if let data = candidate.data(using: .utf8),
@@ -222,7 +190,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
             }
         }
 
-        // 3. Last-resort zero-copy UTF-8 reverse scan with 4 MB decode budget to prevent CPU/memory amplification (R3-09, R4-17).
+        // 3. Last-resort UTF-8 reverse scan with 4 MB decode budget to prevent CPU/memory amplification.
         let utf8 = Data(text.utf8)
         let kwCommand = Data("\"command\"".utf8)
         let kwStatus = Data("\"status\"".utf8)
@@ -262,8 +230,12 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         return nil
     }
 
+    private static func normalizedWindow(_ window: String?) -> String? {
+        window?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     private static func bucketSortOrder(_ window: String?) -> Int {
-        switch window?.lowercased() {
+        switch normalizedWindow(window) {
         case "5h": return 0
         case "daily", "24h": return 1
         case "weekly", "7d": return 2
@@ -271,17 +243,19 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         }
     }
 
-    private static func windowMeta(for bucket: AgyBucket) -> (String, String, Int?) {
-        switch bucket.window?.lowercased() {
-        case "5h":
-            return ("5小时额度", "5小时", 300)
-        case "daily", "24h":
-            return ("每日额度", "每日", 1_440)
-        case "weekly", "7d":
-            return ("每周额度", "每周", 10_080)
+    private static func period(for window: String?) -> QuotaPeriod {
+        guard let raw = normalizedWindow(window) else { return .unknown }
+        switch raw {
+        case "daily", "24h": return .days(1)
+        case "weekly": return .days(7)
         default:
-            let fallback = bucket.name ?? bucket.window ?? bucket.id
-            return (fallback, bucket.window ?? fallback, nil)
+            guard let n = Int(raw.dropLast()), n > 0 else { return .unknown }
+            switch raw.last {
+            case "d": return .days(n)
+            case "h": return .hours(n)
+            case "m": return .minutes(n)
+            default: return .unknown
+            }
         }
     }
 
@@ -308,7 +282,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         }
 
         // Before falling back to `lines.last` (which may be CLI help text like `Run 'agy usage --help'`),
-        // scan backward for glog error/fatal lines (`E1206 ...` / `F1206 ...`) or actionable failure keywords (V-12).
+        // scan backward for glog error/fatal lines (`E1206 ...` / `F1206 ...`) or actionable failure keywords.
         if let glogOrActionable = lines.last(where: { line in
             let lower = line.lowercased()
             if lower.hasPrefix("usage:") || lower.hasPrefix("run '") || lower.hasPrefix("try '") {
