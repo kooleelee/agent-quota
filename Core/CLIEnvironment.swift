@@ -80,6 +80,30 @@ public enum CLIEnvironment {
 
     private static let proxyEnvironmentKeys = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
 
+    /// Fail closed rather than accidentally querying the default account. Never forward
+    /// one provider's configuration override to another provider or to a client command.
+    static func providerEnvironment(_ provider: ProviderID, extraSafePathDirs: [String],
+                                    sourceEnv: [String: String] = ProcessInfo.processInfo.environment,
+                                    allowTempForTesting: Bool = false) throws -> [String: String] {
+        var env = whitelistedEnvironment(sourceEnv: sourceEnv, extraSafePathDirs: extraSafePathDirs)
+        let key: String
+        switch provider {
+        case .codex: key = "CODEX_HOME"
+        case .claudeCode: key = "CLAUDE_CONFIG_DIR"
+        case .antigravity: return env
+        }
+        if let path = sourceEnv[key], !path.isEmpty {
+            var info = stat()
+            guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  let dir = safeCanonicalDirectory(path, allowTempForTesting: allowTempForTesting),
+                  stat(dir, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else {
+                throw ProviderError(provider: provider, kind: .invalidConfiguration)
+            }
+            env[key] = dir
+        }
+        return env
+    }
+
     /// `systemProxySettings`: the macOS network proxy settings to fall back on; nil reads the current ones.
     public static func whitelistedEnvironment(
         sourceEnv: [String: String] = ProcessInfo.processInfo.environment,
@@ -92,7 +116,7 @@ public enum CLIEnvironment {
                 env[key] = value
             }
         }
-        // C-03: apps started from Finder/Dock get no proxy variables, while the CLIs only read those variables and
+        // Hosts without a shell get no proxy variables, while the CLIs only read those variables and
         // ignore the macOS proxy settings. Explicit variables always win; otherwise mirror the system HTTP(S) proxy.
         if !proxyEnvironmentKeys.contains(where: { env[$0] != nil }) {
             let settings = systemProxySettings ?? currentSystemProxySettings()

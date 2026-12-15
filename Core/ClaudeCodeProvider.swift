@@ -35,6 +35,10 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         pattern: #"^([^:]{1,80}):\s*(\d{1,3}(?:\.\d{1,4})?)\s*%\s*used\b(.*)$"#,
         options: [.caseInsensitive]
     )
+    private static let overageStatusRegex = try? NSRegularExpression(
+        pattern: #"^(?:you(?:['’]re| are) )?(?:now |currently )?using your overages[.!]?$"#,
+        options: [.caseInsensitive]
+    )
     private static let anyUsedPercentRegex = try? NSRegularExpression(
         pattern: #"\d\s*%\s*used\b"#,
         options: [.caseInsensitive]
@@ -55,7 +59,6 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         pattern: #"^(?:([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s*,\s*|\s+at\s+|\s+))?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?$"#,
         options: [.caseInsensitive]
     )
-    private static let multiplierRegex = try? NSRegularExpression(pattern: #"(?i)(\d{1,3})\s*x\b"#)
     private static let monthPrefixes = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
     /// Thrown by the pure parser when `/usage` was answered by the model instead of the local command.
@@ -76,17 +79,17 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     private let testSourceEnv: [String: String]?
     private let runState = OSAllocatedUnfairLock(initialState: RunState())
 
-    public init(timeoutSeconds: TimeInterval = 30, customExecutablePath: String? = nil) {
+    public init(timeoutSeconds: TimeInterval = 20, customExecutablePath: String? = nil) {
         self.timeoutSeconds = timeoutSeconds
-        self.authTimeoutSeconds = 10
+        self.authTimeoutSeconds = 4
         self.customExecutablePath = customExecutablePath
         self.allowTempExecutableForTesting = false
         self.testSourceEnv = nil
     }
 
     init(
-        timeoutSeconds: TimeInterval = 30,
-        authTimeoutSeconds: TimeInterval = 10,
+        timeoutSeconds: TimeInterval = 20,
+        authTimeoutSeconds: TimeInterval = 4,
         testExecutablePath: String,
         testSourceEnv: [String: String]? = nil
     ) {
@@ -97,16 +100,12 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         self.testSourceEnv = testSourceEnv
     }
 
-    public func prepareForManualRetry() {
-        runState.withLock { $0.pausedAfterModelCall = false }
-    }
-
     /// Single-flight: callers share one in-flight `claude` run (`/usage`, optionally `auth status`). The run is never
     /// killed early (only by its timeouts), so Claude Code is never interrupted mid token renewal; a cancelled caller
     /// still returns only after the shared run ends, and then throws `.cancelled` so its result is discarded.
     public func fetch() async throws -> ProviderSnapshot {
         if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
+            throw ProviderError(provider: .claudeCode, kind: .cancelled)
         }
         let task: Task<ProviderSnapshot, Error> = try runState.withLock { s in
             if let running = s.inFlight {
@@ -144,12 +143,12 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         } catch {
             // PC-03: a cancelled waiter always surfaces `.cancelled` even if the shared run later failed.
             if Task.isCancelled {
-                throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
+                throw ProviderError(provider: .claudeCode, kind: .cancelled)
             }
             throw error
         }
         if Task.isCancelled {
-            throw ProviderError(provider: .claudeCode, kind: .cancelled, userMessage: "已取消 Claude Code 额度查询")
+            throw ProviderError(provider: .claudeCode, kind: .cancelled)
         }
         return snapshot
     }
@@ -162,13 +161,15 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
 
     private func runOnce() async throws -> ProviderSnapshot {
         let resolved = try resolveExecutable()
-        let environment = CLIEnvironment.whitelistedEnvironment(
+        let environment = try CLIEnvironment.providerEnvironment(
+            .claudeCode, extraSafePathDirs: resolved.extraSafePathDirs,
             sourceEnv: testSourceEnv ?? ProcessInfo.processInfo.environment,
-            extraSafePathDirs: resolved.extraSafePathDirs
+            allowTempForTesting: allowTempExecutableForTesting
         ).merging(Self.quietEnvironment) { _, quiet in quiet }
-        // Fail closed to `/` rather than inheriting the caller's cwd (e.g. a project dir when `--probe` runs in a shell).
+        // Fail closed to `/` rather than inheriting the caller's cwd.
         let workingDirectory = Self.preparedWorkingDirectory() ?? "/"
 
+        let deadline = ProcessInfo.processInfo.systemUptime + 24
         let usage: ProcessResult
         do {
             usage = try await ProcessRunner.runOneShot(
@@ -180,7 +181,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
                 currentDirectoryPath: workingDirectory
             )
         } catch let err as ProcessRunnerError {
-            throw ProviderError.from(err, provider: .claudeCode, cliNoun: "命令行")
+            throw ProviderError.from(err, provider: .claudeCode)
         }
 
         do {
@@ -188,7 +189,6 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
                 stdout: usage.stdout,
                 stderr: usage.stderr,
                 exitCode: usage.exitCode,
-                authStatus: nil,
                 stderrTruncated: usage.stderrTruncated
             )
         } catch is ModelCallDetected {
@@ -196,13 +196,13 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             throw Self.modelCallPausedError()
         } catch let error as ProviderError where error.kind == .processFailed {
             // Only ambiguous CLI failures need a second process. Never overlap token renewal.
-            guard runState.withLock({ $0.liveWaiters > 0 }),
-                  let auth = await readAuthStatus(executablePath: resolved.executablePath,
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0, runState.withLock({ $0.liveWaiters > 0 }),
+                  let auth = await readAuthStatus(budget: min(remaining, authTimeoutSeconds), executablePath: resolved.executablePath,
                                                   environment: environment,
                                                   workingDirectory: workingDirectory),
                   auth.loggedIn == false else { throw error }
-            throw ProviderError(provider: .claudeCode, kind: .authRequired,
-                userMessage: "Claude Code 未登录，请在终端运行 \(ProviderID.claudeCode.loginHint) 登录")
+            throw ProviderError(provider: .claudeCode, kind: .authRequired)
         }
     }
 
@@ -226,18 +226,15 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         )
         let resolved = allowTempExecutableForTesting ? base : base.map(Self.addingNodeForLegacyInstall)
         guard let resolved else {
-            throw ProviderError(
-                provider: .claudeCode,
-                kind: .cliNotFound,
-                userMessage: "未找到 claude 命令行，请确认已安装 Claude Code（应用从访达打开时读不到终端里的 PATH，只在常用目录查找）"
-            )
+            throw ProviderError(provider: .claudeCode, kind: .cliNotFound)
         }
         return resolved
     }
 
     /// Login diagnosis only; any failure is non-fatal. Output (which includes the account email) is
-    /// decoded into a few fields and never logged or surfaced.
+    /// decoded only for the loggedIn flag and never logged or surfaced.
     private func readAuthStatus(
+        budget: TimeInterval,
         executablePath: String,
         environment: [String: String],
         workingDirectory: String?
@@ -246,21 +243,17 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             executablePath: executablePath,
             arguments: Self.authStatusArguments,
             environment: environment,
-            timeoutSeconds: authTimeoutSeconds,
+            timeoutSeconds: budget,
             maxStdoutBytes: Self.maxAuthOutputBytes,
             currentDirectoryPath: workingDirectory
         ) else {
             return nil
         }
-        return Self.parseAuthStatus(result.stdout)
+        return Self.decodeLastJSONObject(ClaudeAuthStatus.self, from: result.stdout)
     }
 
     static func modelCallPausedError() -> ProviderError {
-        ProviderError(
-            provider: .claudeCode,
-            kind: .paused,
-            userMessage: "Claude Code 未在本地执行 /usage。为避免消耗额度，请先检查 CLI 版本，勿重复查询。"
-        )
+        ProviderError(provider: .claudeCode, kind: .paused)
     }
 
     /// Private empty working directory (`0700`, owned by us, not a symlink) so no project files are in scope.
@@ -282,20 +275,10 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
 
     // MARK: - Pure Testable Parsers
 
-    static func parseAuthStatus(_ data: Data) -> ClaudeAuthStatus? {
-        guard let dto = decodeLastJSONObject(ClaudeAuthStatusDTO.self, from: data) else { return nil }
-        return ClaudeAuthStatus(
-            loggedIn: dto.loggedIn,
-            subscriptionType: dto.subscriptionType,
-            planTier: dto.planTier
-        )
-    }
-
     static func parseUsageCommandOutput(
         stdout: Data,
         stderr: Data,
         exitCode: Int32,
-        authStatus: ClaudeAuthStatus?,
         now: Date = Date(),
         stderrTruncated: Bool = false
     ) throws -> ProviderSnapshot {
@@ -309,25 +292,12 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         if exitCode == 0, let dto, dto.isError != true, !loginEnded {
             let parsed = parseUsageText(text, now: now)
             if !parsed.windows.isEmpty {
-                return buildSnapshot(parsed, authStatus: authStatus, now: now)
+                return buildSnapshot(parsed)
             }
         }
 
-        if authStatus?.loggedIn == false {
-            throw ProviderError(
-                provider: .claudeCode,
-                kind: .authRequired,
-                userMessage: "Claude Code 未登录，请在终端运行 \(ProviderID.claudeCode.loginHint) 登录"
-            )
-        }
-
         let stderrText = BoundedDataBuffer.safeUTF8Text(from: stderr, truncated: stderrTruncated)
-        // Keep the raw text (capped at the redaction input limit) for classification: redacting first would mask
-        // keywords such as `invalid_grant` / `expired` sitting in a `token: …` value and turn a login problem into a
-        // generic failure (RR-SEC-01). ProviderError.init redacts the whole text once before shortening it to 280,
-        // so a key cut at the display limit still never leaks (SEC-B19-02). Not cut here: the redaction cuts after it
-        // removes ANSI and invisible marks, so a cut never lands inside a key it cannot see (SEC-20-01, RR-21-01).
-        // The text is already bounded by `maxUsageOutputBytes`.
+        // Classify bounded text locally. No diagnostic text leaves the provider.
         let snippet = text.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // The CLI answered normally but printed no quota line: it could not fetch usage and had no recent snapshot.
@@ -336,41 +306,26 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         let mentionsLogin = lowerText.contains("/login") || lowerText.contains("auth login")
         let inExpiryWindow = loginExpiresAt.map { now >= $0.addingTimeInterval(-loginExpiryWarningWindow) } ?? false
         if loginEnded || (noUsageData && (mentionsLogin || inExpiryWindow)) {
-            throw ProviderError(
-                provider: .claudeCode,
-                kind: .authRequired,
-                userMessage: "Claude Code 登录已到期，请在终端运行 \(ProviderID.claudeCode.loginHint) 重新登录"
-            )
+            throw ProviderError(provider: .claudeCode, kind: .authRequired)
         }
 
         if exitCode == 0, let dto, dto.isError != true {
-            // Network, rate limit or service trouble: classify as network so wake-up retry applies.
+            // Network, rate limit or service trouble: classify as network without inferring a reset.
             // A real output format change still contains "% used" and falls through to invalidResponse.
             if noUsageData {
-                throw ProviderError(
-                    provider: .claudeCode,
-                    kind: .networkFailure,
-                    userMessage: "暂时未取到 Claude Code 额度（网络或服务暂不可用），请稍后重试",
-                    diagnosticDetail: snippet.isEmpty ? nil : snippet
-                )
+                throw ProviderError(provider: .claudeCode, kind: .networkFailure)
             }
-            throw ProviderError(
-                provider: .claudeCode,
-                kind: .invalidResponse,
-                userMessage: "未能识别 Claude Code 额度输出（Claude Code 版本可能已更新）",
-                diagnosticDetail: snippet.isEmpty ? nil : snippet
-            )
+            throw ProviderError(provider: .claudeCode, kind: .invalidResponse)
         }
 
         var detail = snippet.isEmpty ? stderrText : snippet
         if detail.isEmpty, dto == nil {
-            // Not cut here either; see `snippet` (RR-21-01).
             detail = (String(data: stdout, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if detail.isEmpty {
             detail = "claude 退出码 \(exitCode)"
         }
-        throw ProviderError.classifyFailure(provider: .claudeCode, rawDetail: detail, exitCode: exitCode)
+        throw ProviderError.classifyFailure(provider: .claudeCode, rawDetail: detail)
     }
 
     struct ParsedUsageText: Equatable {
@@ -382,6 +337,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
     static func parseUsageText(_ raw: String, now: Date = Date()) -> ParsedUsageText {
         let text = normalizeSpaces(raw)
         var windows: [QuotaWindow] = []
+        var usingOverage = false
         var seenIDs = Set<String>()
         guard let lineRegex = usageLineRegex else { return ParsedUsageText(windows: [], usingOverage: false) }
 
@@ -391,6 +347,10 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             if line.lowercased().contains("contributing to your usage") { break }
             guard !line.isEmpty, line.utf16.count <= maxUsageLineLength else { continue }
             let range = NSRange(line.startIndex..., in: line)
+            if overageStatusRegex?.firstMatch(in: line, range: range) != nil {
+                usingOverage = true
+                continue
+            }
             guard let match = lineRegex.firstMatch(in: line, range: range),
                   let titleRange = Range(match.range(at: 1), in: line),
                   let pctRange = Range(match.range(at: 2), in: line),
@@ -427,7 +387,6 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
             )
         }
 
-        let usingOverage = text.lowercased().contains("using your overages")
         return ParsedUsageText(windows: windows, usingOverage: usingOverage)
     }
 
@@ -559,54 +518,14 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
         return wallClock(year: ty, month: tm, day: td)
     }
 
-    private static func buildSnapshot(_ parsed: ParsedUsageText, authStatus: ClaudeAuthStatus?, now: Date) -> ProviderSnapshot {
-        var badges: [ProviderBadge] = []
-        if let plan = QuotaFormatter.formatPlanBadge(authStatus?.subscriptionType) {
-            badges.append(
-                ProviderBadge(
-                    id: "claude-plan",
-                    text: plan,
-                    helpText: "Claude Code 订阅计划：\(plan)"
-                )
-            )
-        }
-        if let tierBadge = formatRateLimitTierBadge(authStatus?.planTier) {
-            badges.append(tierBadge)
-        }
-        if parsed.usingOverage {
-            badges.append(
-                ProviderBadge(
-                    id: "claude-extra-usage",
-                    text: "超额中",
-                    helpText: "Claude Code 当前正在使用超额按量计费"
-                )
-            )
-        }
+    private static func buildSnapshot(_ parsed: ParsedUsageText) -> ProviderSnapshot {
         let group = QuotaGroup(
             id: "claude-primary",
             title: "Claude Code 主额度",
             shortTitle: "Claude",
             windows: parsed.windows
         )
-        return ProviderSnapshot(providerID: .claudeCode, badges: badges, groups: [group], fetchedAt: now)
-    }
-
-    static func formatRateLimitTierBadge(_ rawTier: String?) -> ProviderBadge? {
-        guard let raw = rawTier?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
-        }
-        if let regex = multiplierRegex,
-           let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
-           let range = Range(match.range(at: 1), in: raw)
-        {
-            let factor = String(raw[range])
-            return ProviderBadge(
-                id: "claude-tier-multiplier",
-                text: "\(factor)×",
-                helpText: "Claude 订阅额度倍率：\(factor)×"
-            )
-        }
-        return nil
+        return ProviderSnapshot(groups: [group], usingOverage: parsed.usingOverage)
     }
 
     private static func hasUsedPercent(_ text: String) -> Bool {
@@ -643,18 +562,7 @@ public final class ClaudeCodeProvider: UsageProvider, Sendable {
 
 // MARK: - Internal DTOs
 
-struct ClaudeAuthStatus: Equatable, Sendable {
-    let loggedIn: Bool?
-    let subscriptionType: String?
-    let planTier: String?
-}
-
-/// Only the fields we need; everything else (including the account email) is never decoded.
-private struct ClaudeAuthStatusDTO: Decodable {
-    let loggedIn: Bool?
-    let subscriptionType: String?
-    let planTier: String?
-}
+private struct ClaudeAuthStatus: Decodable { let loggedIn: Bool? }
 
 private struct ClaudeCLIResultDTO: Decodable {
     let isError: Bool?

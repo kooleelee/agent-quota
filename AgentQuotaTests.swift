@@ -31,6 +31,12 @@ import CoreText
  static func main() {
     precondition(Sanitizer.validatedBundleIdentifier(nil) == "com.koolee.agent-quota")
     claudeUsage()
+    let detail = "connection refused secret-123"
+    let failure = ProviderError.classifyFailure(provider: .codex, rawDetail: detail)
+    precondition(failure.kind == .networkFailure && !String(reflecting: failure).contains("secret-123"))
+    let safe = Sanitizer.sanitizeText("\u{1b}[31mHello\u{1b}[0m\n\u{202E}world", maxLength: 16)
+    precondition(safe == "Hello world")
+    precondition(QuotaWindow.clampFraction(.nan) == 0 && !Sanitizer.isValidEpoch(.infinity))
     for (minutes, label, expected) in [(1440,"每日","𝟷𝚍"),(20160,"14天","𝟷𝟺𝚍"),(45,"45分钟","𝟺𝟻𝚖"),(720,"12小时","𝟷𝟸𝚑")] {
         let w = QuotaWindow(id:"x", label:label, shortLabel:label, remainingFraction:0.5,
                             resetState:.unknown, windowMinutes:minutes)

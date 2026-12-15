@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 import shlex
+import runpy
 import stat
 import subprocess
 import sys
 import tempfile
 
-VERSION = '2.0.2'
+# Python -I omits the script directory. Load the exact sibling, not an ambient module.
+build = runpy.run_path(str(Path(__file__).resolve().with_name('build_support.py')))
+VERSION = build['VERSION']
 TARGETS = ('openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes')
 ROOT = Path(__file__).resolve().parent
 
@@ -24,7 +27,7 @@ def plan(target, binary):
     if target == 'vscode':
         return json.dumps({'servers':{'acc':dict(entry,type='stdio')}},ensure_ascii=False)
     if target in ('codex','claude-code'):
-        cmd = ['codex','mcp','add','acc'] if target == 'codex' else ['claude','mcp','add','--scope','user','acc']
+        cmd = ['codex','mcp','add','acc'] if target == 'codex' else ['claude','mcp','add','--scope','local','acc']
         return shlex.join(cmd + ['--',str(binary),'--mcp'])
     return json.dumps({'mcpServers':{'acc':entry}},ensure_ascii=False)
 
@@ -55,12 +58,30 @@ def install(binary):
     if not home.is_absolute() or home == Path('/') or os.geteuid() == 0:
         raise SystemExit('Use a normal local user account, not root. / 请使用普通本地用户账户。')
     folder = home
+    created = False
     for segment in binary.parent.relative_to(home).parts:
         folder = folder / segment
-        folder.mkdir(mode=0o700, exist_ok=True)
+        try:
+            folder.mkdir(mode=0o700)
+            created = folder == binary.parent
+        except FileExistsError:
+            pass
         info = folder.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise SystemExit('Refusing linked, unowned or shared directory / 拒绝链接或不安全目录: '+str(folder))
+    try:
+        build_binary(binary, home)
+    except BaseException:
+        if created:
+            try:
+                if os.path.samestat(info, folder.lstat()):
+                    folder.rmdir()  # Never remove a populated, preexisting or replaced version.
+            except OSError:
+                pass
+        raise
+
+
+def build_binary(binary, home):
     # Do not add a second executable beside an existing installation of this version.
     previous = binary.with_name('acc')
     if os.path.lexists(previous):
@@ -70,6 +91,7 @@ def install(binary):
     with tempfile.TemporaryDirectory(dir=binary.parent, prefix='.build-') as stage:
         tmp = Path(stage)
         sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/name for name in ('Format.swift','MCP.swift','AgentQuota.swift')]
+        sources.append(build['generate_version'](tmp))
         env = {'PATH':'/usr/bin:/bin','HOME':str(home),'TMPDIR':stage,'CLANG_MODULE_CACHE_PATH':str(tmp/'modules')}
         subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-module-cache-path',tmp/'modules',*sources,'-o',tmp/'agent-quota'],
                        check=True, cwd=ROOT, env=env, timeout=150)
@@ -99,7 +121,9 @@ def main():
     if target == 'cli':
         print('Optional shell shortcut / 可选终端别名（仅当前会话）：', file=sys.stderr)
         print('alias agent-quota=' + shlex.quote(shlex.quote(str(binary))), file=sys.stderr)
-    elif target in ('codex', 'claude-code'):
+    elif target == 'claude-code':
+        print('Run only in the target project (local scope). / 仅在目标项目目录执行，仅当前用户可用。', file=sys.stderr)
+    elif target == 'codex':
         print(f'Review before running in {target}. / 请核对目标和作用范围，再决定是否执行下方命令。', file=sys.stderr)
     elif target != 'hermes':
         print(f'Add only acc to {target}, then verify acc_usage. / 请将下方 acc 条目添加到 {target}，保留已有配置，再验证 acc_usage。', file=sys.stderr)

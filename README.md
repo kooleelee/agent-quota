@@ -1,6 +1,6 @@
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md) · [v2.0.2 Release](https://github.com/kooleelee/agent-quota/releases/tag/v2.0.2)
+**简体中文** · [English](README.en.md) · [安装边界 / AGENTS.md](AGENTS.md) · `v2.2.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -36,6 +36,8 @@ Antigravity (Gemini)
 | 终端 | `cli` | 输出可直接执行的本机路径 | 0 |
 | Hermes | `hermes` | 只显示原生插件安装提示，不做任何更改 | 0 |
 
+Claude Code 默认使用 `--scope local`。请在目标项目目录执行安装器输出的命令，不要在本仓库执行，除非这就是你的目标项目。Codex 等客户端可能使用用户级配置，请先确认范围。
+
 需要 macOS 14+ 和 Swift 6（可用 `xcode-select --install` 安装工具链）。想查哪家，就先登录对应的官方 CLI：`codex`、`claude` 或 `agy`。Agent Quota 可独立运行，无需额外的桌面应用。
 
 ## 让 Agent 帮你安装
@@ -65,7 +67,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 只显示预览。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.0.2/agent-quota`，安装器不修改客户端设置。
+- `--dry-run` 只显示预览。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.2.0/agent-quota`，安装器不修改客户端设置。
 - 一次只能指定一个目标。安装器拒绝 `--mcp`，也不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -78,16 +80,16 @@ v2.0.2 的 `acc_usage` 支持可选参数 `layout`。如果用 Markdown 代码�
 
 - `monospace`：适合代码块和终端。百分比右对齐，每缺一位只补一个普通空格。新生成的 OpenMausBot 配置默认使用此模式。
 - `chat`：适合普通聊天文字，直接显示，不要套代码块。其他 MCP 目标默认使用此模式。单次调用可覆盖默认值，不影响 Hermes `/acc`。
-- **从 v2.0.1 升级**：旧版不支持 `layout`。先用 v2.0.2 源码编译，确认后只更新已有 `acc` 条目的程序路径与参数 `["--mcp", "--layout", "monospace"]`，再重新连接并刷新工具列表。不要添加第二个服务。暂不升级时，请让 Agent 直接输出文本，不套代码块。
+- **从 v2.0.1 升级**：旧版不支持 `layout`。先用当前源码编译，确认后只更新已有 `acc` 条目的程序路径与参数 `["--mcp", "--layout", "monospace"]`，再重新连接并刷新工具列表。不要添加第二个服务。暂不升级时，请让 Agent 直接输出文本，不套代码块。
 
 #### 终端
 
-以下命令适用于 v2.0.2。v2.0.1 使用旧文件名 `acc`；已有安装请以安装器输出的路径为准，不要直接改名或重复安装。
+以下命令适用于当前源码。v2.0.1 使用旧文件名 `acc`；已有安装请以安装器输出的路径为准，不要直接改名或重复安装。
 
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.0.2/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.2.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -113,7 +115,7 @@ hermes plugins install kooleelee/agent-quota --enable
 
 ## 旧版、更新与移除
 
-Agent Quota 从 2.0.0 起在 Hermes 中只注册 `/acc`。语言由环境自动决定，不再使用其他命令或参数切换。**建议使用 Claude 的 MCP 用户升级到 v2.0.2，以获得进程内暂停保护。** 不要为安装到另一客户端而清理旧版。旧版独立 MCP 可能由多个客户端共用。迁移前要确认所有者、路径和用户意愿，勿将新旧版同时注册到同一客户端。
+Agent Quota 从 2.0.0 起在 Hermes 中只注册 `/acc`。语言由环境自动决定，不再使用其他命令或参数切换。**建议使用 Claude 的 MCP 用户升级到 v2.0.2 或更高版本，以获得进程内暂停保护。** 不要为安装到另一客户端而清理旧版。旧版独立 MCP 可能由多个客户端共用。迁移前要确认所有者、路径和用户意愿，勿将新旧版同时注册到同一客户端。
 
 - MCP / CLI：安装器提示同一目标的其他版本，保留旧文件；同版本已有 `acc` 或 `agent-quota` 时拒绝写入。新版本在不同目录编译。核对新路径后只切换选定客户端，保留旧版以便回退。移除时先断开对应条目，确认无人再使用后才删除该目标的版本目录。
 - Agent Quota 2.x 的 Hermes 插件：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
@@ -127,14 +129,22 @@ Agent Quota 从 2.0.0 起在 Hermes 中只注册 `/acc`。语言由环境自动�
 
 终端与 Hermes 原生命令无需模型生成回复；MCP 客户端选择工具、处理结果可能消耗 Token。只启用本机可信客户端，MCP 使用 stdio，不监听端口。远程主机或沙箱可能无法访问 Mac 的 CLI；共享工作区成员可能看到用量。支持标准协议和配置格式，不代表已在每个客户端内逐一实测。
 
+**MCP 并发**：同一进程内重叠的 `acc_usage` 请求共享一次额度查询，各自选择语言和布局。查询期间仍可响应 `ping` 和 `tools/list`。取消通知只撤销对应请求的回复，不会中断凭证刷新或模型调用检测。服务忽略空白行，其他无法解析的 JSON 返回 `-32700`。最多同时等待 128 个查询请求。
+
+**自定义配置**：仅将 `CODEX_HOME` 交给 Codex、`CLAUDE_CONFIG_DIR` 交给 Claude。请使用自己拥有且不允许组或其他用户写入的绝对目录（非临时目录，父目录也需可信）。不安全时该服务停止查询，不切换到默认账户。Hermes 也会转发 `LC_CTYPE` 及 XDG 的配置、数据和缓存目录，不传递 API 密钥。Antigravity 登录请运行 `agy login`。
+
+Hermes 在当前配置的 `cache/agent-quota` 内编译。运行成功后尝试保留当前程序和最近的一份历史程序，不清理独立客户端安装。Claude 查询最多等待 20 秒，额外登录诊断最多 4 秒。检测到超额计费时会显示警告。
+
 ## 本地开发
 
 仓库目录为 `agent-quota`，Swift 入口为 `AgentQuota.swift` 中的 `AgentQuota`。`install.command` 调用 `install_agent_quota.py`。以下命令在仓库根目录运行，安装测试使用临时目录。
 
 以下离线测试包括安装器真实编译、Swift 解析与排版、Hermes 适配器、CLI 和 MCP。请在装有 Python `mcp` SDK 的环境中运行（已验证 2.3.0）。
 
+版本号只在 `plugin.yaml` 修改，再运行 `python3 -B build_support.py --update-docs` 更新示例。构建时会在临时目录生成 Swift 版本文件。
+
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime
+AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
 ```
 
 没有 SDK 时可省略 `AGENT_QUOTA_SDK_TEST=1`。`test_runtime.py` 使用独立测试程序和模拟 CLI 运行 `test_mcp.py`，不读取真实额度。若直接设置 `AGENT_QUOTA_SERVER` 指向正式程序运行 `test_mcp.py`，则会发起实际查询，请先确认授权与费用风险。

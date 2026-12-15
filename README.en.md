@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · [v2.0.2 Release](https://github.com/kooleelee/agent-quota/releases/tag/v2.0.2)
+[简体中文](README.md) · **English** · [Installation boundaries](AGENTS.md) · `v2.2.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -36,6 +36,8 @@ To check Codex from Cursor, choose `cursor`. Agent Quota uses `agent-quota` for 
 | Terminal | `cli` | Run the printed executable path | 0 |
 | Hermes | `hermes` | Prints native plugin instructions only; no changes | 0 |
 
+Claude Code uses `--scope local`. Run the printed command in the intended project, not in this checkout unless it is your target. Check the scope first for clients such as Codex that may use user-wide settings.
+
 Requires macOS 14+, Swift 6 (`xcode-select --install` if needed) and a signed-in CLI for each service you want: `codex`, `claude` or `agy`. Agent Quota runs independently; no separate desktop app is required.
 
 ## Ask your agent to install it
@@ -65,7 +67,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` only prints a preview. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.0.2/agent-quota`. It does not edit client settings.
+- `--dry-run` only prints a preview. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.2.0/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -78,16 +80,16 @@ v2.0.2 supports the optional `layout` argument on `acc_usage`. For Markdown code
 
 - `monospace`: for code blocks and terminals. Each missing digit takes one ASCII space. This is the default in newly generated OpenMausBot configurations.
 - `chat`: for proportional text. Display it directly, without a code block. Other MCP targets default to this mode. A per-call override does not affect Hermes `/acc`.
-- **Upgrading from v2.0.1:** v2.0.1 does not support `layout`. Build v2.0.2 first. After approval, update only the existing `acc` entry's executable and arguments `["--mcp", "--layout", "monospace"]`, then reconnect and refresh the tool list. Do not add a duplicate server. Until you upgrade, ask for plain text without a code block.
+- **Upgrading from v2.0.1:** v2.0.1 does not support `layout`. Build the current source first. After approval, update only the existing `acc` entry's executable and arguments `["--mcp", "--layout", "monospace"]`, then reconnect and refresh the tool list. Do not add a duplicate server. Until you upgrade, ask for plain text without a code block.
 
 #### Terminal
 
-The examples below use v2.0.2. The v2.0.1 release uses the previous filename `acc`. For an existing installation, use the path printed by its installer rather than renaming it or installing a second copy.
+The examples below use the current source. The v2.0.1 release uses the previous filename `acc`. For an existing installation, use the path printed by its installer rather than renaming it or installing a second copy.
 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.0.2/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.2.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -113,7 +115,7 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 
 ## Migration and removal
 
-Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is automatic, with no extra commands or flags. **If you query Claude via MCP, upgrade to v2.0.2 for the process-level pause guard.** Never remove a previous installation to onboard a different app. A legacy binary may be shared. Confirm ownership, paths and user consent before migration. Do not register two copies in a client.
+Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is automatic, with no extra commands or flags. **If you query Claude via MCP, upgrade to v2.0.2 or later for the process-level pause guard.** Never remove a previous installation to onboard a different app. A legacy binary may be shared. Confirm ownership, paths and user consent before migration. Do not register two copies in a client.
 
 - MCP / CLI: the installer reports other versions of the same target and leaves them in place. It refuses to write if `acc` or `agent-quota` already exists in the same version directory. Build the next release separately. Switch only the selected client after checking its new path. Keep the previous binary for rollback. Disconnect the entry before removing an unused target/version directory.
 - Agent Quota 2.x plugin for Hermes: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
@@ -127,14 +129,22 @@ Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-u
 
 CLI and native Hermes commands do not need an LLM turn. MCP clients may use tokens to invoke tools or process results. The server uses stdio, not a listening port. Use trusted local clients only: remote or sandboxed hosts may lack access to Mac CLIs, and shared workspace users may see quotas. Configuration and protocol support do not imply end-to-end tests in every app.
 
+**Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and render independently by language and layout. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
+
+**Custom configuration:** Only Codex receives `CODEX_HOME`, and only Claude receives `CLAUDE_CONFIG_DIR`. Use an absolute, non-temporary directory you own with trusted parents and no group or other write access. Unsafe overrides stop that provider rather than switching accounts. Hermes also forwards `LC_CTYPE` and XDG config, data and cache directories, not API keys. Use `agy login` to sign in to Antigravity.
+
+Hermes builds in the active profile’s `cache/agent-quota`. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Claude has a 20-second query timeout and up to 4 seconds for login diagnosis. Active extra usage billing displays a warning.
+
 ## Local development
 
 The repository directory is `agent-quota`. The Swift entry point is `AgentQuota` in `AgentQuota.swift`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
 The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, CLI and MCP. Use a Python environment with the `mcp` SDK (tested with 2.3.0).
 
+Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs`. Builds generate a Swift version file in a temporary directory.
+
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime
+AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter
 ```
 
 Omit `AGENT_QUOTA_SDK_TEST=1` if the SDK is unavailable. `test_runtime.py` runs `test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.

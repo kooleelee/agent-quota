@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+from build_support import VERSION
 
 
 async def check():
@@ -10,7 +11,7 @@ async def check():
     async with stdio_client(server) as (read, write):
         async with ClientSession(read, write) as client:
             init = (await client.initialize()).model_dump(by_alias=True)
-            assert init['serverInfo']['name'] == 'agent-quota' and init['serverInfo']['version'] == '2.0.2'
+            assert init['serverInfo']['name'] == 'agent-quota' and init['serverInfo']['version'] == VERSION
             await client.send_ping()
             tools = (await client.list_tools()).tools
             assert [t.name for t in tools] == ['acc_usage']

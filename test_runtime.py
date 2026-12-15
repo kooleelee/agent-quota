@@ -2,15 +2,19 @@
 import json
 import os
 import shlex
+import select
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from build_support import VERSION, generate_version
 
 ROOT = Path(__file__).resolve().parent
 
 
+@unittest.skipUnless(sys.platform == "darwin", "macOS Swift runtime")
 class RuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -20,11 +24,12 @@ class RuntimeTests(unittest.TestCase):
         cls.binary = cls.folder/'agent-quota'
         cls.env = dict(HOME=str(cls.folder), TMPDIR=str(cls.folder), PATH='/usr/bin:/bin', LANG='en_US.UTF-8')
         sources = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/x for x in ('Format.swift','MCP.swift','AgentQuota.swift')]
+        sources.append(generate_version(cls.folder))
         subprocess.run(['/usr/bin/xcrun','swiftc','-swift-version','6','-D','QUOTA_FIXTURES',
                         *sources,'-o',cls.binary], check=True, timeout=180)
         # Fail before the first query if this isn't the offline binary.
         version = subprocess.check_output([cls.binary,'--version'],env=cls.env,text=True)
-        if '[offline]' not in version:
+        if version.strip() != f'Agent Quota {VERSION} [offline]':
             raise RuntimeError('Expected offline build')
 
     def setUp(self):
@@ -50,6 +55,77 @@ exit STATUS
     def invoke(self, *args, data=''):
         return subprocess.run([self.binary,*args],env=self.env,input=data,text=True,capture_output=True,timeout=12)
 
+    @contextmanager
+    def server(self):
+        with subprocess.Popen([self.binary,'--mcp'],env=self.env,stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,bufsize=0) as p:
+            def send(method, request_id=None, **params):
+                message = dict(jsonrpc='2.0',method=method,params=params)
+                if request_id is not None:
+                    message['id'] = request_id
+                p.stdin.write((json.dumps(message)+'\n').encode())
+
+            def receive(timeout=8):
+                self.assertTrue(select.select([p.stdout],[],[],timeout)[0],'no MCP response')
+                return json.loads(p.stdout.readline())
+
+            try:
+                yield send, receive
+                p.stdin.close()
+                self.assertEqual(p.wait(timeout=8), 0)
+                self.assertEqual(p.stdout.read(), b'')
+            finally:
+                if p.poll() is None:
+                    p.kill()
+
+    def test_concurrent_calls(self):
+        # Hold Claude until both control messages have been answered.
+        gate = self.folder/'release'
+        gate.unlink(missing_ok=True)
+        stub = self.folder/'claude'
+        stub.write_text(stub.read_text().replace('if [ "$1"', '''i=0
+while [ ! -e release ] && [ "$i" -lt 120 ]; do
+    sleep 0.05
+    i=$((i+1))
+done
+if [ "$1"'''))
+        with self.server() as (send, receive):
+            send('tools/call',1,name='acc_usage',arguments={'language':'en','layout':'monospace'})
+            send('tools/call','1',name='acc_usage',arguments={'language':'zh','layout':'chat'})
+            send('tools/call',3,name='acc_usage')
+            send('notifications/cancelled',requestId=3)
+            # Canonically equivalent strings are distinct JSON-RPC IDs, including for cancellation.
+            for request_id in ('é', 'e\u0301', 'cancel-é', 'cancel-e\u0301'):
+                send('tools/call',request_id,name='acc_usage')
+            send('notifications/cancelled',requestId='cancel-e\u0301')
+            send('ping',4)
+            send('tools/list',5)
+            try:
+                self.assertEqual(receive(3)['id'],4)
+                self.assertEqual(receive(3)['result']['tools'][0]['name'],'acc_usage')
+            finally:
+                gate.touch()
+            replies = [receive() for _ in range(5)]
+            self.assertCountEqual([r['id'] for r in replies], [1, '1', 'é', 'e\u0301', 'cancel-é'])
+            reports = {r['id']:r['result']['content'][0]['text'] for r in replies}
+            self.assertIn('Remaining          Resets in',reports[1])
+            self.assertIn('剩余额度\u00a0',reports['1'])
+            self.assertEqual(self.log.read_text().count('-p /usage'),1)
+            self.assertEqual(self.log.read_text().count('usage --json'),1)
+
+    def test_cancel_keeps_pause(self):
+        self.fixture('claude','{"num_turns":1}')
+        with self.server() as (send,receive):
+            send('tools/call',1,name='acc_usage')
+            send('notifications/cancelled',requestId=1)
+            send('tools/call',2,name='acc_usage',arguments={'language':'en'})
+            first = receive()
+            self.assertEqual(first['id'],2)
+            self.assertIn('Model call detected',str(first))
+            send('tools/call',3,name='acc_usage',arguments={'language':'en'})
+            self.assertIn('Model call detected',str(receive()))
+        self.assertEqual(self.log.read_text().count('-p /usage'),1)
+
     def test_pause(self):
         request = dict(jsonrpc='2.0',method='tools/call',params={'name':'acc_usage','arguments':{'language':'en'}})
         for signal in ({'num_turns':1}, {'total_cost_usd':0.1}, {'local_command':'other'},
@@ -57,9 +133,12 @@ exit STATUS
             with self.subTest(signal=signal):
                 self.log.write_text('')
                 self.fixture('claude', json.dumps(signal))
-                p = self.invoke('--mcp',data=''.join(json.dumps(dict(request,id=i))+'\n' for i in (1,2)))
-                self.assertEqual(p.returncode,0,p.stderr)
-                self.assertEqual(p.stdout.count('Model call detected'),2)
+                with self.server() as (send,receive):
+                    for i in (1,2):
+                        send(request['method'],i,**request['params'])
+                        reply = receive()
+                        self.assertEqual(reply['id'],i)
+                        self.assertIn('Model call detected',reply['result']['content'][0]['text'])
                 self.assertEqual(self.log.read_text().count('-p /usage'),1)
                 self.assertEqual(self.log.read_text().count('usage --json'),2)
                 self.assertNotIn('auth status',self.log.read_text())
@@ -85,6 +164,65 @@ exit STATUS
         self.assertIn('Sign in:',self.invoke('en').stdout)
         self.assertEqual(self.log.read_text().count('auth status'),1)
 
+    def test_safe_errors(self):
+        self.fixture('claude',json.dumps({'is_error':True,'result':'connection refused: private-123'}),1)
+        self.fixture('agy','{"status":"error","message":"unexpected private-123"}',17)
+        for lang, network, failure in [('zh','网络不可用','查询失败'),('en','Network unavailable','Query failed')]:
+            p = self.invoke(lang)
+            self.assertIn('Claude Code\n'+network+'\n',p.stdout)
+            self.assertIn('Antigravity (Gemini)\n'+failure+'\n',p.stdout)
+            self.assertNotIn('private-123',p.stdout+p.stderr)
+        self.fixture('agy','not logged in',1)
+        self.assertIn('agy login',self.invoke('en').stdout)
+
+    def test_billing_requires_affirmative_status(self):
+        for line, active in [("Not using your overages", False),
+                             ("You're not using your overages", False),
+                             ("Using your overages is disabled", False),
+                             ("What's contributing to your usage\nUsing your overages", False),
+                             ("  You're using your overages.  \nWhat's contributing to your usage", True)]:
+            with self.subTest(line=line):
+                self.fixture('claude', json.dumps({'num_turns':0, 'local_command':'usage',
+                                                   'result':'Current session: 3% used\n' + line}))
+                out = self.invoke('en').stdout
+                self.assertIn('𝟿𝟽%', out)
+                self.assertEqual('Extra usage billing is active' in out, active)
+
+    def test_billing_and_unused_metadata(self):
+        self.fixture('claude', json.dumps({'num_turns':0,'local_command':'usage',
+                                           'result':'Current session: 3% used\nUsing your overages'}))
+        self.fixture('agy',json.dumps({'tier':{},'command':{'data':{'groups':[{'name':'Gemini','buckets':[
+            {'id':'a','window':'daily','remaining_fraction':0.7}]}]}}}))
+        for lang, expected in [('en','Extra usage billing is active'),('zh','正在使用超额按量计费')]:
+            out = self.invoke(lang).stdout
+            self.assertIn('Claude Code\n⚠ '+expected+'\n𝟻𝚑',out)
+            self.assertIn('𝟽𝟶%',out)
+        self.assertNotIn('auth status',self.log.read_text())
+
+    def test_codex(self):
+        stub = self.folder/'codex'
+        stub.write_text("""#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+IFS= read -r first || exit 2
+printf '%s\\n' "$first" > handshake
+printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{}}'
+IFS= read -r ready || exit 2
+IFS= read -r request || exit 2
+printf '%s\\n%s\\n' "$ready" "$request" >> handshake
+printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"usedPercent":23,"windowDurationMins":300},"secondary":{"usedPercent":70,"windowDurationMins":10080}}}}'
+""")
+        self.addCleanup(stub.unlink)
+        stub.chmod(0o700)
+        p = self.invoke('en', '--layout', 'monospace')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        first, ready, request = map(json.loads, (self.folder/'handshake').read_text().splitlines())
+        self.assertEqual(first['params']['clientInfo'], {'name':'agent-quota', 'version':VERSION})
+        self.assertEqual((first['method'],ready['method'],request['method']),
+                         ('initialize','initialized','account/rateLimits/read'))
+        section = p.stdout.split('Codex\n')[1].split('\n\n')[0]
+        self.assertIn('𝟽𝟽%',section)
+        self.assertIn('𝟹𝟶%',section)
+
     def test_cli(self):
         for args in [('oops',), ('--oops',), ('--layout',), ('en','zh'), ('--mcp','--layout','bad')]:
             p = self.invoke(*args)
@@ -95,34 +233,34 @@ exit STATUS
         self.assertIn('剩余额度', self.invoke('zh','--layout','chat').stdout)
         self.assertIn('Remaining          Resets in', self.invoke('--layout','monospace').stdout)
 
-    def test_adapter(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        import __init__ as adapter
-        for preference, locale, expected in [('auto','zh_TW','zh'), ('en','zh_CN','en'),
-                                             ('cmn-Hans','en','zh'), ('yue','en','zh'),
-                                             ('und','zh','zh'), ('fr','zh','en')]:
-            config = {'display':{'language':preference}}
-            modules = {'hermes_cli.config':SimpleNamespace(load_config=lambda: config),
-                       'hermes_constants':SimpleNamespace(get_hermes_home=lambda: self.folder)}
-            with patch.dict(sys.modules,modules), patch.dict(os.environ,{'LC_ALL':'C','LANG':locale},clear=True), \
-                 patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
-                error = adapter.quota()
-                self.assertEqual('无法' in error, expected=='zh',preference)
-                self.assertEqual(proc.call_args.kwargs['timeout'],150)
-                def compile_or_run(args, **kwargs):
-                    if args[0] == '/usr/bin/xcrun':
-                        args[-1].touch()
-                    return SimpleNamespace(stdout='fixture')
-                proc.side_effect = compile_or_run
-                self.assertEqual(adapter.quota(), 'fixture')
-                binary, language = proc.call_args.args[0]
-                binary.unlink()
-                self.assertEqual(language, expected)
+    def test_isolated_config(self):
+        paths = {name:self.folder/name for name in ['CLAUDE_CONFIG_DIR','CODEX_HOME']}
+        for path in paths.values():
+            path.mkdir(mode=0o700)
+        self.env = dict(self.env, **{k:str(v) for k,v in paths.items()}, ANTHROPIC_API_KEY='fake')
+        for name in ['claude','agy','codex']:
+            stub = self.folder/name
+            if name == 'codex':
+                self.addCleanup(stub.unlink)
+            stub.write_text('#!/bin/sh\ncd "$(dirname "$0")" || exit 1\n'
+                            'printf "%s|%s|%s" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$ANTHROPIC_API_KEY" > '+name+'.vars\n')
+            stub.chmod(0o700)
+        self.invoke('en')
+        for name, expected in [('claude',str(paths['CLAUDE_CONFIG_DIR'])+'||'),
+                               ('codex','|'+str(paths['CODEX_HOME'])+'|'), ('agy','||')]:
+            self.assertEqual((self.folder/(name+'.vars')).read_text(),expected)
+        for path in paths.values():
+            path.chmod(0o777)
+        (self.folder/'claude.vars').unlink()
+        self.env['CODEX_HOME'] = '../relative'
+        (self.folder/'codex.vars').unlink()
+        self.assertIn('Invalid configuration directory',self.invoke('en').stdout)
+        self.assertFalse((self.folder/'claude.vars').exists())
+        self.assertFalse((self.folder/'codex.vars').exists())
 
     def test_protocol_errors(self):
         invalid = {'jsonrpc':'2.0','method':'tools/call','params':{'name':'acc_usage'},'id':True}
-        lines = ['{', '[]', '{}', json.dumps(invalid), '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+        lines = ['', '  ', '{', '[]', '{}', json.dumps(invalid), '{"jsonrpc":"2.0","method":"notifications/initialized"}',
                  '{"jsonrpc":"2.0","method":"ping","id":"ok"}']
         p = self.invoke('--mcp', data='\n'.join(lines)+'\n')
         replies = [json.loads(line) for line in p.stdout.splitlines()]

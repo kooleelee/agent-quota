@@ -14,7 +14,7 @@ func useEnglish(_ preference: String?, _ env: [String:String] = ProcessInfo.proc
     return true
 }
 
-// A single Unicode family for all bar cells. No Markdown or repeated ASCII spaces.
+// A single Unicode family for all bar cells. Padding depends on layout.
 private func gauge(_ percent: Int) -> String {
     let levels = Array("⣀⣄⣤⣦⣶⣷⣿")
     let units = percent == 0 ? 0 : percent == 100 ? 48 : min(47, max(1, (percent * 48 + 50) / 100))
@@ -32,7 +32,7 @@ private func padding(_ count: Int, terminal: Bool) -> String {
 }
 
 func quotaHeading(english: Bool, terminal: Bool = false, periodWidth: Int = 2) -> String {
-    // In the terminal the reset field starts at column 20. In proportional
+    // With a two-cell period the terminal reset field starts at column 20. In proportional
     // text compensate for the different widths of the two localized labels.
     let gap: String
     if terminal {

@@ -3,10 +3,10 @@ import Darwin
 import os
 
 public enum ProcessRunnerError: Error, Sendable {
-    case launchFailed(String)
+    case launchFailed
     case timeout
     case cancelled
-    case outputLimitExceeded(String)
+    case outputLimitExceeded
 }
 
 /// Seconds on the system uptime clock, which stops while the Mac sleeps (C-06). Run deadlines measured with it match
@@ -32,7 +32,7 @@ public struct ProcessResult: Sendable {
     }
 
     /// Decodes `stderr`, dropping any cut-off trailing token when the 16 KB stderr cap truncated the stream
-    /// so a split secret fragment can never survive below redaction's minimum length (B20-STDERRCUT).
+    /// to avoid classifying a partial token.
     public var safeStderrText: String {
         BoundedDataBuffer.safeUTF8Text(from: stderr, truncated: stderrTruncated)
     }
@@ -114,7 +114,7 @@ public final class BoundedDataBuffer: Sendable {
                 s.value == 0x20 || s.value == 0x09 || s.value == 0x0A || s.value == 0x0D || s.value == 0x2028 || s.value == 0x2029
             }
         }) else {
-            return Sanitizer.omittedUnbrokenOutput
+            return ""
         }
         return String(text[..<lastBreak]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -278,8 +278,7 @@ public enum ProcessRunner {
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
     }
 
-    /// SEC-4：Codex 与 Antigravity 子进程固定的工作目录。从访达启动时本来就是「/」；从终端运行 `--probe` 时
-    /// 也不再继承 shell 的当前目录，命令行工具不会读到那个目录里的项目级配置。（Claude 另用私有空目录。）
+    /// Keep Codex and Antigravity out of the caller’s project. Claude uses a private empty directory.
     public static let neutralWorkingDirectory = "/"
 
     /// Runs a blocking subprocess `body` on a utility thread. Cancelling the calling Task aborts the child through
@@ -379,7 +378,7 @@ public enum ProcessRunner {
         } catch {
             try? stdoutPipe.fileHandleForWriting.close()
             try? stderrPipe.fileHandleForWriting.close()
-            throw ProcessRunnerError.launchFailed(error.localizedDescription)
+            throw ProcessRunnerError.launchFailed
         }
 
         let deadline = UptimeClock.now() + timeoutSeconds
@@ -480,11 +479,11 @@ public enum ProcessRunner {
         case .cancelled:
             throw ProcessRunnerError.cancelled
         case .outputLimitExceeded:
-            throw ProcessRunnerError.outputLimitExceeded("输出超过 \(maxStdoutBytes) 字节上限")
+            throw ProcessRunnerError.outputLimitExceeded
         case .completed, .none:
             let out = stdoutBuffer.snapshot()
             if out.exceeded {
-                throw ProcessRunnerError.outputLimitExceeded("输出超过 \(maxStdoutBytes) 字节上限")
+                throw ProcessRunnerError.outputLimitExceeded
             }
             let err = stderrBuffer.snapshot()
             return ProcessResult(

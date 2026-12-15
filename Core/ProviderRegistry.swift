@@ -5,12 +5,12 @@ public enum ProviderRegistry {
         #if QUOTA_FIXTURES
         // Only test builds resolve siblings of the test executable, never the host CLIs.
         let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-        return [CodexProvider(testExecutablePath: directory.appendingPathComponent("codex").path),
+        return [CodexProvider(testExecutablePath: directory.appendingPathComponent("codex").path, clientVersion: version),
                 ClaudeCodeProvider(testExecutablePath: directory.appendingPathComponent("claude").path),
                 AntigravityProvider(testExecutablePath: directory.appendingPathComponent("agy").path)]
         #else
         return [CodexProvider(timeoutSeconds: 20, clientVersion: version),
-                ClaudeCodeProvider(timeoutSeconds: 14), AntigravityProvider(timeoutSeconds: 22)]
+                ClaudeCodeProvider(), AntigravityProvider(timeoutSeconds: 22)]
         #endif
     }
 }

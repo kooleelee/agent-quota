@@ -10,7 +10,7 @@
 
 See [简体中文](README.md) or [English](README.en.md). Preview a new installation with `bash install.command --target TARGET --dry-run`, replacing TARGET with the selected name.
 
-- MCP: build only for that client. Review the output. With approval, use the client's built-in MCP management to add just `acc` to the selected workspace. Never replace the entire configuration. Without access, return the configuration or command and report manual setup pending.
+- MCP: build only for that client. Review the output. With approval, use the client's built-in MCP management to add just `acc` to the selected workspace. For Claude Code use `--scope local` in the selected project. If only user-wide registration is available, obtain separate consent first. Never replace the entire configuration. Without access, return the configuration or command and report manual setup pending.
 - OpenMausBot: use `--target openmausbot`, never Hermes commands. Prefer built-in MCP management. Bot-added servers start disabled. Ask the user to review and enable the server in the app. For manual setup, paste the JSON under Plugins → MCP servers → Add server. [Client documentation](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md).
 - CLI: use `--target cli`. Offer the printed alias without editing shell startup files.
 - Hermes: only on explicit request. Check the active profile for `/acc`, `hermes-acc` and `agent-quota` first. The installer prints instructions only. Use the native plugin command from the README for a new installation.
@@ -21,4 +21,4 @@ Report build, connection and query separately. For MCP, distinguish **added**, *
 
 ## For contributors / 贡献者
 
-For changes to installation behavior, run `AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install` in a scratch environment. This is not a user installation step.
+For changes to installation behavior, run `AGENT_QUOTA_BUILD_TEST=1 AGENT_QUOTA_SDK_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter` in a scratch environment. This is not a user installation step.

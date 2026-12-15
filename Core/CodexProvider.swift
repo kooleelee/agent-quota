@@ -42,17 +42,14 @@ public struct CodexProvider: UsageProvider, Sendable {
             customPath: customExecutablePath,
             allowTempForTesting: allowTempExecutableForTesting
         ) else {
-            throw ProviderError(
-                provider: .codex,
-                kind: .cliNotFound,
-                userMessage: "未找到 codex CLI，请确认已安装（应用从访达打开时读不到终端里的 PATH，只在常用目录查找）"
-            )
+            throw ProviderError(provider: .codex, kind: .cliNotFound)
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: resolved.executablePath)
         process.arguments = ["app-server", "--stdio"]
-        process.environment = CLIEnvironment.whitelistedEnvironment(extraSafePathDirs: resolved.extraSafePathDirs)
+        process.environment = try CLIEnvironment.providerEnvironment(.codex, extraSafePathDirs: resolved.extraSafePathDirs,
+                                                                       allowTempForTesting: allowTempExecutableForTesting)
         process.currentDirectoryURL = URL(fileURLWithPath: ProcessRunner.neutralWorkingDirectory, isDirectory: true)
 
         let terminationGuard = ProcessTerminationGuard(process: process)
@@ -68,7 +65,7 @@ public struct CodexProvider: UsageProvider, Sendable {
     ) throws -> ProviderSnapshot {
         // Check pre-start cancellation before spawning child (R2-03).
         if terminationGuard.stopReason == .cancelled {
-            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
+            throw ProviderError(provider: .codex, kind: .cancelled)
         }
 
         let stdinPipe = Pipe()
@@ -103,16 +100,11 @@ public struct CodexProvider: UsageProvider, Sendable {
             try? stdinPipe.fileHandleForReading.close()
             try? stdoutPipe.fileHandleForWriting.close()
             try? stderrPipe.fileHandleForWriting.close()
-            throw ProviderError(
-                provider: .codex,
-                kind: .processFailed,
-                userMessage: "无法启动 codex CLI",
-                diagnosticDetail: error.localizedDescription
-            )
+            throw ProviderError(provider: .codex, kind: .processFailed)
         }
 
         if terminationGuard.stopReason == .cancelled {
-            throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
+            throw ProviderError(provider: .codex, kind: .cancelled)
         }
 
         let deadline = UptimeClock.now() + timeoutSeconds
@@ -122,11 +114,11 @@ public struct CodexProvider: UsageProvider, Sendable {
         func throwIfAborted() throws {
             switch terminationGuard.stopReason {
             case .timeout:
-                throw ProviderError(provider: .codex, kind: .timeout, userMessage: "读取 Codex 额度超时")
+                throw ProviderError(provider: .codex, kind: .timeout)
             case .cancelled:
-                throw ProviderError(provider: .codex, kind: .cancelled, userMessage: "已取消 Codex 额度查询")
+                throw ProviderError(provider: .codex, kind: .cancelled)
             case .outputLimitExceeded:
-                throw ProviderError(provider: .codex, kind: .outputLimitExceeded, userMessage: "Codex 输出超出安全上限")
+                throw ProviderError(provider: .codex, kind: .outputLimitExceeded)
             case .none, .completed:
                 break
             }
@@ -177,12 +169,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             do {
                 encoded = try rpcEncoder.encode(payload)
             } catch {
-                throw ProviderError(
-                    provider: .codex,
-                    kind: .processFailed,
-                    userMessage: "Codex 请求编码失败",
-                    diagnosticDetail: error.localizedDescription
-                )
+                throw ProviderError(provider: .codex, kind: .processFailed)
             }
             var framed = encoded
             framed.append(0x0A)
@@ -198,9 +185,7 @@ public struct CodexProvider: UsageProvider, Sendable {
                 let stderrText = stderrBuffer.safeUTF8Text()
                 throw ProviderError.classifyFailure(
                     provider: .codex,
-                    rawDetail: stderrText.isEmpty ? error.localizedDescription : stderrText,
-                    exitCode: process.isRunning ? nil : process.terminationStatus
-                )
+                    rawDetail: stderrText.isEmpty ? error.localizedDescription : stderrText)
             }
         }
 
@@ -225,11 +210,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             linesProcessed += 1
             if linesProcessed > Self.maxLines {
                 terminationGuard.abort(reason: .outputLimitExceeded)
-                throw ProviderError(
-                    provider: .codex,
-                    kind: .outputLimitExceeded,
-                    userMessage: "Codex 返回行数超出安全上限"
-                )
+                throw ProviderError(provider: .codex, kind: .outputLimitExceeded)
             }
             guard let outcome = try Self.parseJSONRPCLine(lineData, decoder: rpcDecoder) else {
                 return nil
@@ -254,7 +235,7 @@ public struct CodexProvider: UsageProvider, Sendable {
             let remainingMs = Int32(min(max((deadline - UptimeClock.now()) * 1000.0, 0), 500))
             if remainingMs <= 0 {
                 terminationGuard.abort(reason: .timeout)
-                throw ProviderError(provider: .codex, kind: .timeout, userMessage: "读取 Codex 额度超时")
+                throw ProviderError(provider: .codex, kind: .timeout)
             }
 
             var pfds: [pollfd] = [
@@ -293,11 +274,7 @@ public struct CodexProvider: UsageProvider, Sendable {
                 totalBytesRead += bytesRead
                 if totalBytesRead > Self.maxTotalStdoutBytes {
                     terminationGuard.abort(reason: .outputLimitExceeded)
-                    throw ProviderError(
-                        provider: .codex,
-                        kind: .outputLimitExceeded,
-                        userMessage: "Codex 返回数据超过 1 MB 上限"
-                    )
+                    throw ProviderError(provider: .codex, kind: .outputLimitExceeded)
                 }
                 lineBuffer.append(contentsOf: readBuf[0..<bytesRead])
 
@@ -307,11 +284,7 @@ public struct CodexProvider: UsageProvider, Sendable {
                     let lineLen = newlineIdx - scanStart
                     if lineLen > Self.maxLineBytes {
                         terminationGuard.abort(reason: .outputLimitExceeded)
-                        throw ProviderError(
-                            provider: .codex,
-                            kind: .outputLimitExceeded,
-                            userMessage: "Codex 单行响应超过 256 KB 上限"
-                        )
+                        throw ProviderError(provider: .codex, kind: .outputLimitExceeded)
                     }
                     let lineData = Data(lineBuffer[scanStart..<newlineIdx])
                     scanStart = newlineIdx + 1
@@ -325,11 +298,7 @@ public struct CodexProvider: UsageProvider, Sendable {
 
                 if lineBuffer.count > Self.maxLineBytes {
                     terminationGuard.abort(reason: .outputLimitExceeded)
-                    throw ProviderError(
-                        provider: .codex,
-                        kind: .outputLimitExceeded,
-                        userMessage: "Codex 单行响应超过 256 KB 上限"
-                    )
+                    throw ProviderError(provider: .codex, kind: .outputLimitExceeded)
                 }
             }
         }
@@ -346,9 +315,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         let stderrText = stderrBuffer.safeUTF8Text()
         throw ProviderError.classifyFailure(
             provider: .codex,
-            rawDetail: stderrText.isEmpty ? "未收到 Codex 额度响应" : stderrText,
-            exitCode: process.isRunning ? nil : process.terminationStatus
-        )
+            rawDetail: stderrText.isEmpty ? "未收到 Codex 额度响应" : stderrText)
     }
 
     // MARK: - Pure Testable JSON-RPC Parsers (Typed Codable — Immune to CFBoolean Confusion)
@@ -360,7 +327,6 @@ public struct CodexProvider: UsageProvider, Sendable {
 
     public static func parseJSONRPCLine(
         _ lineData: Data,
-        now: Date = Date(),
         decoder: JSONDecoder = JSONDecoder()
     ) throws -> RPCLineOutcome? {
         guard let envelope = try? decoder.decode(JSONRPCEnvelopeHeader.self, from: lineData),
@@ -387,27 +353,18 @@ public struct CodexProvider: UsageProvider, Sendable {
             do {
                 response = try decoder.decode(JSONRPCRateLimitsResponse.self, from: lineData)
             } catch {
-                throw ProviderError(
-                    provider: .codex,
-                    kind: .invalidResponse,
-                    userMessage: "Codex 额度数据格式异常",
-                    diagnosticDetail: error.localizedDescription
-                )
+                throw ProviderError(provider: .codex, kind: .invalidResponse)
             }
             guard let result = response.result else {
-                throw ProviderError(
-                    provider: .codex,
-                    kind: .invalidResponse,
-                    userMessage: "Codex 响应缺少 result 字段"
-                )
+                throw ProviderError(provider: .codex, kind: .invalidResponse)
             }
-            return .rateLimits(try parseRateLimitsResult(result, now: now))
+            return .rateLimits(try parseRateLimitsResult(result))
         }
 
         return nil
     }
 
-    static func parseRateLimitsResult(_ result: CodexRateLimitsResult, now: Date = Date()) throws -> ProviderSnapshot {
+    static func parseRateLimitsResult(_ result: CodexRateLimitsResult) throws -> ProviderSnapshot {
         var entries: [(String, CodexRateLimitSnapshotDTO)] = []
         if let byId = result.rateLimitsByLimitId, !byId.isEmpty {
             let sortedKeys = byId.keys.sorted { lhs, rhs in
@@ -425,32 +382,7 @@ public struct CodexProvider: UsageProvider, Sendable {
         }
 
         guard !entries.isEmpty else {
-            throw ProviderError(
-                provider: .codex,
-                kind: .invalidResponse,
-                userMessage: "Codex 无可用的额度数据"
-            )
-        }
-
-        var badges: [ProviderBadge] = []
-        if let plan = QuotaFormatter.formatPlanBadge(entries.first?.1.planType) {
-            badges.append(
-                ProviderBadge(
-                    id: "codex-plan",
-                    text: plan,
-                    helpText: "Codex 订阅计划：\(plan)"
-                )
-            )
-        }
-        let resetCredits = max(0, result.rateLimitResetCredits?.availableCount ?? 0)
-        if resetCredits > 0 {
-            badges.append(
-                ProviderBadge(
-                    id: "codex-reset-credits",
-                    text: "↻×\(resetCredits)",
-                    helpText: "可用免费额度重置次数：\(resetCredits)"
-                )
-            )
+            throw ProviderError(provider: .codex, kind: .invalidResponse)
         }
 
         var groups: [QuotaGroup] = []
@@ -502,19 +434,10 @@ public struct CodexProvider: UsageProvider, Sendable {
         }
 
         guard !groups.isEmpty else {
-            throw ProviderError(
-                provider: .codex,
-                kind: .invalidResponse,
-                userMessage: "Codex 额度窗口为空"
-            )
+            throw ProviderError(provider: .codex, kind: .invalidResponse)
         }
 
-        return ProviderSnapshot(
-            providerID: .codex,
-            badges: badges,
-            groups: groups,
-            fetchedAt: now
-        )
+        return ProviderSnapshot(groups: groups)
     }
 
     private static func buildWindow(
@@ -650,17 +573,11 @@ private struct JSONRPCRateLimitsResponse: Decodable {
 struct CodexRateLimitsResult: Decodable {
     let rateLimits: CodexRateLimitSnapshotDTO?
     let rateLimitsByLimitId: [String: CodexRateLimitSnapshotDTO]?
-    let rateLimitResetCredits: CodexResetCreditsSummaryDTO?
-}
-
-struct CodexResetCreditsSummaryDTO: Decodable {
-    let availableCount: Int?
 }
 
 struct CodexRateLimitSnapshotDTO: Decodable {
     let limitId: String?
     let limitName: String?
-    let planType: String?
     let primary: CodexRateLimitWindowDTO?
     let secondary: CodexRateLimitWindowDTO?
 }

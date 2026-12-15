@@ -1,0 +1,149 @@
+"""Use a private profile and a stub compiler; never invoke a real quota CLI."""
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('quota_adapter', Path(__file__).with_name('__init__.py'))
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+
+
+@unittest.skipUnless(os.name == 'posix', 'uses POSIX file permissions and flock')
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.cache = self.folder/'cache'/'agent-quota'
+        self.cache.mkdir(parents=True,mode=0o700)
+        modules = {'hermes_cli.config': SimpleNamespace(load_config=lambda: {'display':{'language':'en'}}),
+                   'hermes_constants': SimpleNamespace(get_hermes_home=lambda: self.folder)}
+        for override in (patch.dict(sys.modules, modules), patch.object(sys,'platform','darwin')):
+            override.start()
+            self.addCleanup(override.stop)
+
+    def test_adapter(self):
+        for preference, locale, expected in [('auto','zh_TW','zh'), ('en','zh_CN','en'),
+                                             ('cmn-Hans','en','zh'), ('yue','en','zh'),
+                                             ('und','zh','zh'), ('fr','zh','en')]:
+            config = {'display':{'language':preference}}
+            modules = {'hermes_cli.config':SimpleNamespace(load_config=lambda: config),
+                       'hermes_constants':SimpleNamespace(get_hermes_home=lambda: self.folder)}
+            with patch.dict(sys.modules,modules), patch.dict(os.environ,{'LC_ALL':'C','LANG':locale,'LC_CTYPE':'C','XDG_CONFIG_HOME':'/test','XDG_DATA_HOME':'/test','XDG_CACHE_HOME':'/test','CODEX_HOME':'/test','CLAUDE_CONFIG_DIR':'/test','OPENAI_API_KEY':'fake'},clear=True), \
+                 patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
+                error = adapter.quota()
+                self.assertEqual('无法' in error, expected=='zh',preference)
+                self.assertEqual(proc.call_args.kwargs['timeout'],150)
+                def compile_or_run(args, **kwargs):
+                    if args[0] == '/usr/bin/xcrun':
+                        args[-1].touch(mode=0o700)
+                    return SimpleNamespace(stdout='fixture')
+                proc.side_effect = compile_or_run
+                self.assertEqual(adapter.quota(), 'fixture')
+                binary, language = proc.call_args.args[0]
+                child = proc.call_args.kwargs['env']
+                for key in ('LC_CTYPE','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','CODEX_HOME','CLAUDE_CONFIG_DIR'):
+                    self.assertIn(key, child)
+                self.assertNotIn('OPENAI_API_KEY',child)
+                binary.unlink()
+                self.assertEqual(language, expected)
+
+    @staticmethod
+    def compiler(args, **kwargs):
+        if args[0] == '/usr/bin/xcrun':
+            source = next(p for p in args if str(p).endswith('AgentQuotaVersion.swift'))
+            assert 'static let value' in source.read_text()
+            args[-1].touch(mode=0o700)
+        return SimpleNamespace(stdout='ok')
+
+    def test_cache(self):
+        for i in range(3):
+            old = self.cache/(str(i)*64)
+            old.touch(mode=0o700)
+            os.utime(old,(10+i,10+i))
+        link = self.cache/('c'*64)
+        link.symlink_to(old)
+        other = self.cache/'other'
+        other.touch()
+        with patch.object(adapter.subprocess,'run',side_effect=self.compiler) as proc:
+            self.assertEqual(adapter.quota(),'ok')
+            self.assertEqual(adapter.quota(),'ok')
+            self.assertEqual(proc.call_count,3)
+        self.assertTrue(link.is_symlink() and other.exists() and old.exists())
+        for i in (0,1):
+            self.assertFalse((self.cache/(str(i)*64)).exists())
+
+    def test_build_helper_is_private_and_uses_current_source(self):
+        import py_compile
+        root = Path(__file__).parent
+        for name in ('plugin.yaml', 'Format.swift', 'MCP.swift', 'AgentQuota.swift'):
+            (self.folder/name).write_bytes((root/name).read_bytes())
+        helper = self.folder/'build_support.py'
+        source = (root/helper.name).read_text() + '''
+import sys
+assert sys.argv[0] == 'host'
+assert __name__ not in sys.modules
+'''
+        # A timestamp-based pyc can look valid after a same-size edit in one second.
+        helper.write_text(source.replace("'host'", "'old!'"))
+        stamp = helper.stat().st_mtime_ns
+        py_compile.compile(str(helper), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        helper.write_text(source)
+        os.utime(helper, ns=(stamp, stamp))
+        with patch.object(adapter, '__file__', str(self.folder/'__init__.py')), \
+             patch.object(sys, 'argv', ['host']), patch.object(adapter.subprocess, 'run', side_effect=self.compiler):
+            self.assertEqual(adapter.quota(), 'ok')
+
+    def test_concurrent_first_use(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+        builds = []
+        def delayed(args, **kwargs):
+            if args[0] == '/usr/bin/xcrun':
+                builds.append(args[0])
+                time.sleep(0.1)
+            return self.compiler(args, **kwargs)
+        with patch.object(adapter.subprocess,'run',side_effect=delayed), ThreadPoolExecutor(3) as pool:
+            self.assertEqual(list(pool.map(adapter.quota, ['']*3)), ['ok']*3)
+        self.assertEqual(len(builds),1)
+
+    def test_failed_run_not_preferred_over_previous_success(self):
+        previous = self.cache/('1'*64)
+        previous.touch(mode=0o700)
+        def fail(args, **kwargs):
+            if args[0] != '/usr/bin/xcrun':
+                raise OSError()
+            return self.compiler(args, **kwargs)
+        with patch.object(adapter.subprocess,'run',side_effect=fail):
+            self.assertIn('could not', adapter.quota())
+        current = self.cache/('2'*64)
+        current.touch(mode=0o700)
+        adapter._prune(current)
+        self.assertTrue(previous.exists())
+
+    def test_symlink_cache_rejected(self):
+        self.cache.rmdir()
+        self.cache.symlink_to(self.folder)
+        with patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
+            self.assertIn('could not',adapter.quota())
+            proc.assert_not_called()
+
+    def test_no_cleanup_on_failure(self):
+        for i in range(3):
+            (self.cache/(str(i)*64)).touch(mode=0o700)
+        def fail(args, **kwargs):
+            if args[0] != '/usr/bin/xcrun':
+                raise OSError()
+            return self.compiler(args, **kwargs)
+        with patch.object(adapter.subprocess,'run',side_effect=fail):
+            self.assertIn('could not', adapter.quota())
+        self.assertTrue(all((self.cache/(str(i)*64)).exists() for i in range(3)))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -30,11 +30,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
             customPath: customExecutablePath,
             allowTempForTesting: allowTempExecutableForTesting
         ) else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .cliNotFound,
-                userMessage: "未找到 agy CLI，请确认已安装（应用从访达打开时读不到终端里的 PATH，只在常用目录查找）"
-            )
+            throw ProviderError(provider: .antigravity, kind: .cliNotFound)
         }
 
         let result: ProcessResult
@@ -73,17 +69,11 @@ public struct AntigravityProvider: UsageProvider, Sendable {
             }
             throw ProviderError.classifyFailure(
                 provider: .antigravity,
-                rawDetail: detail,
-                exitCode: result.exitCode
-            )
+                rawDetail: detail)
         }
 
         guard let rawText = String(data: result.stdout, encoding: .utf8) else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .invalidResponse,
-                userMessage: "Antigravity 返回内容非有效 UTF-8"
-            )
+            throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
         return try Self.parseUsageOutput(rawText)
@@ -91,14 +81,10 @@ public struct AntigravityProvider: UsageProvider, Sendable {
 
     // MARK: - Pure Testable Parser
 
-    public static func parseUsageOutput(_ rawText: String, now: Date = Date()) throws -> ProviderSnapshot {
+    public static func parseUsageOutput(_ rawText: String) throws -> ProviderSnapshot {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .invalidResponse,
-                userMessage: "Antigravity 返回为空"
-            )
+            throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
         let decoder = JSONDecoder()
@@ -114,19 +100,10 @@ public struct AntigravityProvider: UsageProvider, Sendable {
             do {
                 decoded = try decoder.decode(AgyUsageEnvelope.self, from: extractedData)
             } catch {
-                throw ProviderError(
-                    provider: .antigravity,
-                    kind: .invalidResponse,
-                    userMessage: "Antigravity 额度 JSON 解析失败",
-                    diagnosticDetail: error.localizedDescription
-                )
+                throw ProviderError(provider: .antigravity, kind: .invalidResponse)
             }
         } else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .invalidResponse,
-                userMessage: "Antigravity 输出中未找到有效 JSON"
-            )
+            throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
         if let status = decoded.status?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -138,11 +115,7 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         }
 
         guard let rawGroups = decoded.command?.data?.groups, !rawGroups.isEmpty else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .invalidResponse,
-                userMessage: "Antigravity 响应未包含额度分组"
-            )
+            throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
         let geminiGroups = rawGroups.filter { Self.isGeminiGroupName($0.name) }
@@ -174,51 +147,10 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         }.prefix(1))
 
         guard !groups.isEmpty else {
-            throw ProviderError(
-                provider: .antigravity,
-                kind: .invalidResponse,
-                userMessage: "Antigravity 响应未包含 Gemini 额度数据"
-            )
+            throw ProviderError(provider: .antigravity, kind: .invalidResponse)
         }
 
-        var badges: [ProviderBadge] = []
-        let rawPlan = decoded.command?.data?.plan
-            ?? decoded.command?.data?.tier
-            ?? decoded.command?.data?.subscriptionTier
-            ?? decoded.plan
-            ?? decoded.tier
-        if let plan = QuotaFormatter.formatPlanBadge(rawPlan) {
-            badges.append(
-                ProviderBadge(
-                    id: "agy-plan",
-                    text: plan,
-                    helpText: "Antigravity 订阅计划：\(plan)"
-                )
-            )
-        }
-        let resetCredits = max(
-            0,
-            decoded.command?.data?.resetCredits
-                ?? decoded.command?.data?.availableResetCount
-                ?? decoded.resetCredits
-                ?? 0
-        )
-        if resetCredits > 0 {
-            badges.append(
-                ProviderBadge(
-                    id: "agy-reset-credits",
-                    text: "↻×\(resetCredits)",
-                    helpText: "可用免费额度重置次数：\(resetCredits)"
-                )
-            )
-        }
-
-        return ProviderSnapshot(
-            providerID: .antigravity,
-            badges: badges,
-            groups: groups,
-            fetchedAt: now
-        )
+        return ProviderSnapshot(groups: groups)
     }
 
     /// Resilient JSON extractor immune to stray quotes or unmatched `{` in preceding log lines (R2-21).
@@ -361,26 +293,6 @@ public struct AntigravityProvider: UsageProvider, Sendable {
         return lower.contains("gemini") && !lower.contains("claude") && !lower.contains("gpt")
     }
 
-    public func migrateCachedSnapshot(_ snapshot: ProviderSnapshot) -> ProviderSnapshot? {
-        Self.sanitizeCachedSnapshot(snapshot)
-    }
-
-    /// Strips legacy non-Gemini (e.g. Claude/GPT) groups from cached v1.1.0 snapshots on load (BL-003).
-    static func sanitizeCachedSnapshot(_ snapshot: ProviderSnapshot) -> ProviderSnapshot? {
-        let geminiOnly = snapshot.groups.filter { group in
-            isGeminiGroupName(group.title) || isGeminiGroupName(group.shortTitle) || isGeminiGroupName(group.id)
-        }
-        guard let primary = geminiOnly.first, !primary.windows.isEmpty else {
-            return nil
-        }
-        return ProviderSnapshot(
-            providerID: snapshot.providerID,
-            badges: snapshot.badges,
-            groups: [primary],
-            fetchedAt: snapshot.fetchedAt
-        )
-    }
-
     private static func localizedGroupNames(_ name: String) -> (String, String) {
         if isGeminiGroupName(name) {
             return ("Gemini 模型", "Gemini")
@@ -461,20 +373,7 @@ private struct AgyUsageEnvelope: Decodable {
     let status: String?
     let response: String?
     let error: String?
-    let plan: String?
-    let tier: String?
-    let resetCredits: Int?
     let command: AgyCommand?
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case response
-        case error
-        case plan
-        case tier
-        case resetCredits = "reset_credits"
-        case command
-    }
 
     var hasPayload: Bool {
         command?.data?.groups != nil || status != nil || error != nil
@@ -482,26 +381,11 @@ private struct AgyUsageEnvelope: Decodable {
 }
 
 private struct AgyCommand: Decodable {
-    let name: String?
     let data: AgyUsageData?
 }
 
 private struct AgyUsageData: Decodable {
-    let plan: String?
-    let tier: String?
-    let subscriptionTier: String?
-    let resetCredits: Int?
-    let availableResetCount: Int?
     let groups: [AgyGroup]?
-
-    enum CodingKeys: String, CodingKey {
-        case plan
-        case tier
-        case subscriptionTier = "subscription_tier"
-        case resetCredits = "reset_credits"
-        case availableResetCount = "available_reset_count"
-        case groups
-    }
 }
 
 private struct AgyGroup: Decodable {
