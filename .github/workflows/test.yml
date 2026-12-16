@@ -1,0 +1,32 @@
+name: Test
+
+# The offline suite: a real Swift 6 build, Swift parsing and rendering, the Hermes adapter,
+# the Claude Code hook, CLI and MCP. Fixture CLIs only; no quotas, logins or secrets.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcrun swiftc --version
+          /usr/bin/python3 --version
+      - name: Offline tests
+        env:
+          AGENT_QUOTA_BUILD_TEST: '1'
+        run: /usr/bin/python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
