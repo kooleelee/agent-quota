@@ -132,6 +132,9 @@ struct ProviderError: Error, Equatable, Sendable {
     let provider: ProviderID
     let kind: ProviderErrorKind
 
+    // Whole words only: "tls" and "dns" also occur inside unrelated words.
+    private static let tlsOrDNSRegex = try? NSRegularExpression(pattern: #"(?i)\b(tls|dns)\b"#)
+
     private static let http401Regex = try? NSRegularExpression(
         pattern: #"(?i)(\bhttp[^\s]{0,12}\s+401\b|\bstatus(?:\s*code)?\s*[:=]?\s*401\b|\b401\s+unauthorized\b)"#
     )
@@ -198,8 +201,7 @@ struct ProviderError: Error, Equatable, Sendable {
             || lower.contains("proxyconnect")
             || lower.contains("dial tcp")
             || lower.contains("unexpected eof")
-            || lower.contains("tls")
-            || lower.contains("dns")
+            || tlsOrDNSRegex?.firstMatch(in: rawDetail, range: NSRange(rawDetail.startIndex..., in: rawDetail)) != nil
             || lower.contains("offline")
             || lower.contains("status = unavailable")
             || lower.contains("502 bad gateway")

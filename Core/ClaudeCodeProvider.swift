@@ -141,7 +141,7 @@ actor ClaudeCodeProvider: UsageProvider {
         budget: TimeInterval,
         executablePath: String,
         environment: [String: String],
-        workingDirectory: String?
+        workingDirectory: String
     ) async -> ClaudeAuthStatus? {
         guard let result = try? await ProcessRunner.runOneShot(
             executablePath: executablePath,
@@ -217,17 +217,16 @@ actor ClaudeCodeProvider: UsageProvider {
             // Network, rate limit or service trouble: classify as network without inferring a reset.
             // A real output format change still contains "% used" and falls through to invalidResponse.
             if noUsageData {
-                throw ProviderError(provider: .claudeCode, kind: .networkFailure)
+                // Other sign-in prompts ("Not logged in", "Token expired") still mean sign in.
+                let kind = ProviderError.classifyFailure(provider: .claudeCode, rawDetail: text).kind
+                throw ProviderError(provider: .claudeCode, kind: kind == .authRequired ? .authRequired : .networkFailure)
             }
             throw ProviderError(provider: .claudeCode, kind: .invalidResponse)
         }
 
         var detail = snippet.isEmpty ? stderrText : snippet
         if detail.isEmpty, dto == nil {
-            detail = (String(data: stdout, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if detail.isEmpty {
-            detail = "claude 退出码 \(exitCode)"
+            detail = String(decoding: stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         throw ProviderError.classifyFailure(provider: .claudeCode, rawDetail: detail)
     }
@@ -318,8 +317,9 @@ actor ClaudeCodeProvider: UsageProvider {
         if scopeLower.contains("opus") {
             return WindowKind(id: "scope-opus", period: .days(7), caption: "Opus")
         }
-        let name = Sanitizer.sanitizeText(scope, maxLength: 24)
-        let slug = String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII })
+        // Window captions hold 16 characters; the ID keeps more, so scopes sharing a prefix stay distinct.
+        let name = Sanitizer.sanitizeText(scope, maxLength: 16)
+        let slug = String(Sanitizer.sanitizeText(scope, maxLength: 64).lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII })
         guard !name.isEmpty, !slug.isEmpty else { return nil }
         return WindowKind(id: "scope-\(slug)", period: .days(7), caption: name)
     }
@@ -340,13 +340,15 @@ actor ClaudeCodeProvider: UsageProvider {
     static func parseResetText(_ raw: String, now: Date = Date()) -> Date? {
         var text = normalizeSpaces(raw).trimmingCharacters(in: .whitespaces)
         var timeZone = TimeZone.current
+        // An unknown zone name would shift the countdown by hours: report the reset as unknown instead.
         if let tzRegex = trailingTimeZoneRegex,
            let match = tzRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let nameRange = Range(match.range(at: 1), in: text),
            let fullRange = Range(match.range, in: text)
         {
             let name = String(text[nameRange]).trimmingCharacters(in: .whitespaces)
-            timeZone = TimeZone(identifier: name) ?? TimeZone(abbreviation: name) ?? TimeZone.current
+            guard let zone = TimeZone(identifier: name) ?? TimeZone(abbreviation: name) else { return nil }
+            timeZone = zone
             text = String(text[..<fullRange.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
 
@@ -441,7 +443,8 @@ actor ClaudeCodeProvider: UsageProvider {
     ) -> T? {
         let decoder = JSONDecoder()
         if let whole = try? decoder.decode(T.self, from: data) { return whole }
-        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        // Lenient decoding: one invalid byte must not hide the other lines, such as a model-call marker.
+        let text = String(decoding: data, as: UTF8.self)
         var last: T?
         for line in text.split(whereSeparator: \.isNewline).reversed() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

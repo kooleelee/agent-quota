@@ -6,11 +6,6 @@ struct ResolvedExecutable: Equatable, Sendable {
     let executablePath: String
     /// Validated parent directories (both original symlink bin dir and resolved target dir).
     let extraSafePathDirs: [String]
-
-    init(executablePath: String, extraSafePathDirs: [String]) {
-        self.executablePath = executablePath
-        self.extraSafePathDirs = extraSafePathDirs
-    }
 }
 
 /// Safe CLI path discovery and whitelisted child-process environment construction.
@@ -80,15 +75,17 @@ enum CLIEnvironment {
 
     private static let proxyEnvironmentKeys = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
 
+    /// Offline fixtures live in a temporary directory; real builds never accept one.
+    #if QUOTA_FIXTURES
+    private static let allowsFixtureTemp = true
+    #else
+    private static let allowsFixtureTemp = false
+    #endif
+
     /// Fail closed rather than accidentally querying the default account. Never forward
     /// one provider's configuration override to another provider or to a client command.
     static func providerEnvironment(_ provider: ProviderID, extraSafePathDirs: [String]) throws -> [String: String] {
         let sourceEnv = ProcessInfo.processInfo.environment
-        #if QUOTA_FIXTURES
-        let allowTempForTesting = true
-        #else
-        let allowTempForTesting = false
-        #endif
         var env = whitelistedEnvironment(sourceEnv: sourceEnv, extraSafePathDirs: extraSafePathDirs)
         let key: String
         switch provider {
@@ -99,7 +96,7 @@ enum CLIEnvironment {
         if let path = sourceEnv[key], !path.isEmpty {
             var info = stat()
             guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-                  let dir = safeCanonicalDirectory(path, allowTempForTesting: allowTempForTesting),
+                  let dir = safeCanonicalDirectory(path, allowTempForTesting: allowsFixtureTemp),
                   stat(dir, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else {
                 throw ProviderError(provider: provider, kind: .invalidConfiguration)
             }
@@ -108,12 +105,7 @@ enum CLIEnvironment {
         return env
     }
 
-    /// `systemProxySettings`: the macOS network proxy settings to fall back on; nil reads the current ones.
-    static func whitelistedEnvironment(
-        sourceEnv: [String: String] = ProcessInfo.processInfo.environment,
-        extraSafePathDirs: [String] = [],
-        systemProxySettings: [String: Any]? = nil
-    ) -> [String: String] {
+    private static func whitelistedEnvironment(sourceEnv: [String: String], extraSafePathDirs: [String]) -> [String: String] {
         var env: [String: String] = [:]
         for key in allowedEnvironmentKeys {
             if let value = sourceEnv[key], !value.isEmpty {
@@ -123,8 +115,7 @@ enum CLIEnvironment {
         // Hosts without a shell get no proxy variables, while the CLIs only read those variables and
         // ignore the macOS proxy settings. Explicit variables always win; otherwise mirror the system HTTP(S) proxy.
         if !proxyEnvironmentKeys.contains(where: { env[$0] != nil }) {
-            let settings = systemProxySettings ?? currentSystemProxySettings()
-            env.merge(systemProxyEnvironment(from: settings)) { current, _ in current }
+            env.merge(systemProxyEnvironment(from: currentSystemProxySettings())) { current, _ in current }
         }
         if env["HOME"] == nil {
             env["HOME"] = NSHomeDirectory()
@@ -138,7 +129,7 @@ enum CLIEnvironment {
         var pathParts = systemSafePaths
         for dir in extraSafePathDirs + trustedToolPaths {
             // Use the very path that was checked; resolving the symlink again could pick up a swapped target.
-            guard let canonical = safeCanonicalDirectory(dir) else { continue }
+            guard let canonical = safeCanonicalDirectory(dir, allowTempForTesting: allowsFixtureTemp) else { continue }
             if !pathParts.contains(canonical) {
                 pathParts.append(canonical)
             }
@@ -209,8 +200,9 @@ enum CLIEnvironment {
 
     /// Keep both the original bin directory and the resolved parent for Node shims.
     static func findExecutableResolved(named name: String) -> ResolvedExecutable? {
+        var probed = Set<String>()
         func probeDirectory(_ dir: String) -> ResolvedExecutable? {
-            guard dir.hasPrefix("/") else { return nil }
+            guard dir.hasPrefix("/"), probed.insert(dir).inserted else { return nil }
             let candidate = (dir as NSString).appendingPathComponent(name)
             // Fast check via lstat (never follows symlinks): skips walking ancestors of directories where the CLI
             // does not even exist, without changing security checks for any path that exists.
@@ -252,13 +244,10 @@ enum CLIEnvironment {
         #endif
     }
 
-    static func resolveWithSafeDirs(
-        candidate: String,
-        allowTempForTesting: Bool = false
-    ) -> ResolvedExecutable? {
+    static func resolveWithSafeDirs(candidate: String) -> ResolvedExecutable? {
         guard let (validPath, canonicalResolvedParent) = validateExecutableWithParent(
             candidate,
-            allowTempForTesting: allowTempForTesting
+            allowTempForTesting: false
         ) else {
             return nil
         }
@@ -269,7 +258,7 @@ enum CLIEnvironment {
         if originalParent == canonicalResolvedParent {
             extraDirs.append(canonicalResolvedParent)
         } else {
-            if let canonicalOriginalParent = safeCanonicalDirectory(originalParent, allowTempForTesting: allowTempForTesting) {
+            if let canonicalOriginalParent = safeCanonicalDirectory(originalParent) {
                 extraDirs.append(canonicalOriginalParent)
             }
             if !extraDirs.contains(canonicalResolvedParent) {
@@ -279,40 +268,21 @@ enum CLIEnvironment {
         return ResolvedExecutable(executablePath: validPath, extraSafePathDirs: extraDirs)
     }
 
-    /// Bounded safe discovery of common nvm & fnm Node installation bin directories.
+    /// Bounded discovery of nvm and fnm Node bin directories, newest version first. Only the roots are checked
+    /// here: `probeDirectory` skips a directory without the CLI before validating its ancestors.
     private static func dynamicVersionManagerPaths(maxEntries: Int = 64) -> [String] {
-        let fm = FileManager.default
         let home = NSHomeDirectory()
+        let roots = [
+            ("\(home)/.nvm/versions/node", "bin"),
+            ("\(home)/Library/Application Support/fnm/node-versions", "installation/bin"), // fnm default on macOS
+            ("\(home)/.local/share/fnm/node-versions", "installation/bin")
+        ]
         var results: [String] = []
-
-        // ~/.nvm/versions/node/<ver>/bin (newest version first)
-        let nvmRoot = "\(home)/.nvm/versions/node"
-        if isSafeDirectory(nvmRoot),
-           let entries = try? fm.contentsOfDirectory(atPath: nvmRoot)
-        {
+        for (root, bin) in roots {
+            guard isSafeDirectory(root), let entries = try? FileManager.default.contentsOfDirectory(atPath: root) else { continue }
             let sorted = entries.sorted { $0.localizedStandardCompare($1) == .orderedDescending }
-            for entry in sorted.prefix(maxEntries) {
-                let binDir = "\(nvmRoot)/\(entry)/bin"
-                if isSafeDirectory(binDir) {
-                    results.append(binDir)
-                }
-            }
+            results += sorted.prefix(maxEntries).map { "\(root)/\($0)/\(bin)" }
         }
-
-        // ~/.local/share/fnm/node-versions/<ver>/installation/bin
-        let fnmRoot = "\(home)/.local/share/fnm/node-versions"
-        if isSafeDirectory(fnmRoot),
-           let entries = try? fm.contentsOfDirectory(atPath: fnmRoot)
-        {
-            let sorted = entries.sorted { $0.localizedStandardCompare($1) == .orderedDescending }
-            for entry in sorted.prefix(maxEntries) {
-                let binDir = "\(fnmRoot)/\(entry)/installation/bin"
-                if isSafeDirectory(binDir) {
-                    results.append(binDir)
-                }
-            }
-        }
-
         return results
     }
 

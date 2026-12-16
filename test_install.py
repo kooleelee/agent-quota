@@ -330,6 +330,25 @@ class UpdateBinaryTests(unittest.TestCase):
         self.assertEqual(self.program.read_bytes(), self.OLD)
         self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()), ['agent-quota'])
 
+    def test_refuses_unsafe_existing_build(self):
+        self.fake_install(self.built)
+        self.built.chmod(0o720)  # Writable by others: never copied over the user's program.
+        self.installs.clear()
+        with self.assertRaises(SystemExit):
+            self.update()
+        self.assertEqual((self.program.read_bytes(), self.installs), (self.OLD, []))
+
+    def test_failed_replace_removes_backup(self):
+        from unittest.mock import patch
+        with patch.object(self.installer.os, 'replace', side_effect=OSError('disk full')), \
+                self.assertRaises(OSError):
+            self.update()
+        self.assertEqual(self.program.read_bytes(), self.OLD)
+        self.assertEqual(self.program.stat().st_nlink, 1)
+        self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()), ['agent-quota'])
+        self.update()  # A retry is not blocked by a leftover backup.
+        self.assertEqual(self.program.read_bytes(), self.NEW)
+
     def test_dry_run_changes_nothing(self):
         self.update(dry_run=True)
         self.assertEqual((self.program.read_bytes(), self.installs), (self.OLD, []))
@@ -345,7 +364,8 @@ class UpdateBinaryTests(unittest.TestCase):
         managed = self.home/'.local/share/agent-quota/cli/2.0.1/agent-quota'
         managed.parent.mkdir(parents=True); managed.write_bytes(self.OLD); managed.chmod(0o700)
         outside = Path(tempfile.gettempdir())/'agent-quota-outside'
-        for path in (Path('relative/agent-quota'), link, managed, outside, self.home/'missing'):
+        dotdot = self.home/'.hermes'/'..'/'.local/share/agent-quota/cli/2.0.1/agent-quota'
+        for path in (Path('relative/agent-quota'), link, managed, dotdot, outside, self.home/'missing'):
             with self.assertRaises(SystemExit, msg=str(path)):
                 self.update(path)
         self.program.chmod(0o720)
@@ -357,8 +377,9 @@ class UpdateBinaryTests(unittest.TestCase):
     def test_never_runs_unmarked_files(self):
         marker = self.home/'ran'
         script = self.program.with_name('script')
-        for body in (f'#!/bin/sh\ntouch {marker}\necho Agent Quota 9.9.9\n', '\xcf\xfa\xed\xfe no marker'):
-            script.write_text(body); script.chmod(0o700)
+        # Bytes, not text: a str would be UTF-8 encoded and lose the Mach-O magic number.
+        for body in (f'#!/bin/sh\ntouch {marker}\necho Agent Quota 9.9.9\n'.encode(), b'\xcf\xfa\xed\xfe no marker'):
+            script.write_bytes(body); script.chmod(0o700)
             self.assertIsNone(self.installer.program_version(script))
             with self.assertRaises(SystemExit):
                 self.installer.update_binary(script, dry_run=False)

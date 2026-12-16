@@ -13,12 +13,14 @@ import sys
 import tempfile
 
 
-def _language(preference):
+def _language(preference, environ=None):
     """Mirror Format.swift, including neutral locales and the first macOS preference."""
+    environ = os.environ if environ is None else environ
+
     def choices():
         yield preference
         for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LANG'):
-            yield os.environ.get(key)
+            yield environ.get(key)
         if sys.platform == 'darwin':
             try:
                 result = subprocess.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'],
@@ -53,14 +55,21 @@ class _CacheBusy(TimeoutError):
     pass
 
 
+class _CacheFolderError(OSError):
+    """The cache folder is missing, linked, not ours or writable by others: not a Swift problem."""
+
+
 @contextmanager
 def _locked(cache, exclusive, wait):
     import fcntl
     for folder in (cache.parent, cache):
-        folder.mkdir(mode=0o700, exist_ok=True)
-        info = folder.lstat()
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+        except OSError as error:
+            raise _CacheFolderError(str(folder)) from error
         if not stat.S_ISDIR(info.st_mode) or not _owned(info):
-            raise OSError('Unsafe cache directory')
+            raise _CacheFolderError(str(folder))
     fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
@@ -165,6 +174,10 @@ def run_cached(cache, args, *, chinese):
         return result
     except _CacheBusy:
         return "Agent Quota is busy. Try again later." if not chinese else "Agent Quota 正忙，请稍后重试。"
+    except _CacheFolderError as error:
+        folder = error.args[0] if error.args else ''
+        return (f"Agent Quota cannot use its cache folder {folder}: it must be a folder you own that others cannot write."
+                if not chinese else f"Agent Quota 无法使用缓存目录 {folder}：该目录须归当前用户所有，且其他用户不可写。")
     except subprocess.TimeoutExpired:
         return "Agent Quota timed out. Try again later." if not chinese else "Agent Quota 超时，请稍后重试。"
     except (OSError, ValueError, subprocess.CalledProcessError):

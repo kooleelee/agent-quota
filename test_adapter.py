@@ -173,8 +173,18 @@ assert __name__ not in sys.modules
         self.cache.rmdir()
         self.cache.symlink_to(self.folder)
         with patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
-            self.assertIn('could not',adapter.quota())
+            self.assertIn('cannot use its cache folder',adapter.quota())
             proc.assert_not_called()
+
+    def test_shared_cache_parent_named_not_swift(self):
+        # A group-writable parent (umask 002) is reported as a folder problem, not a toolchain one.
+        self.cache.parent.chmod(0o775)
+        self.addCleanup(self.cache.parent.chmod, 0o700)
+        with patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
+            message = adapter.quota()
+            proc.assert_not_called()
+        self.assertIn(str(self.cache.parent), message)
+        self.assertNotIn('Swift', message)
 
     def test_no_cleanup_on_failure(self):
         for i in range(3):

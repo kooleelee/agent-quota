@@ -52,7 +52,7 @@ def answer(event, data, environ, runtime=None):
         return ''
     runtime = runtime or load_runtime()
     parsed = parse(event.get('command_args'))
-    lang = (parsed and parsed[0]) or runtime._language(None)
+    lang = (parsed and parsed[0]) or runtime._language(None, environ)
     chinese = lang == 'zh'
     if parsed is None:
         return block('用法：/acc [zh|en] [chat|monospace]' if chinese else 'Usage: /acc [zh|en] [chat|monospace]')
@@ -70,7 +70,8 @@ def main():
         event = json.load(sys.stdin)
     except ValueError:
         event = None
-    data = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('CLAUDE_PLUGIN_DATA', '')
+    # The hook passes ${CLAUDE_PLUGIN_DATA}; an empty expansion falls back to the variable itself.
+    data = (sys.argv[1] if len(sys.argv) > 1 else '') or os.environ.get('CLAUDE_PLUGIN_DATA', '')
     try:
         output = answer(event, data, os.environ)
     except Exception:

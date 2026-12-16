@@ -13,7 +13,7 @@ struct AntigravityProvider: UsageProvider, Sendable {
             result = try await ProcessRunner.runOneShot(
                 executablePath: resolved.executablePath,
                 arguments: ["usage", "--json"],
-                environment: CLIEnvironment.whitelistedEnvironment(extraSafePathDirs: resolved.extraSafePathDirs),
+                environment: try CLIEnvironment.providerEnvironment(id, extraSafePathDirs: resolved.extraSafePathDirs),
                 timeoutSeconds: timeoutSeconds,
                 currentDirectoryPath: ProcessRunner.neutralWorkingDirectory
             )
@@ -30,18 +30,14 @@ struct AntigravityProvider: UsageProvider, Sendable {
                    let jsonData = extracted.data(using: .utf8),
                    let env = try? JSONDecoder().decode(AgyUsageEnvelope.self, from: jsonData)
                 {
-                    detail = env.error ?? env.response ?? ""
+                    detail = env.failureDetail ?? ""
                 }
                 // Fall back to plain-text stdout when stderr is empty and stdout has no JSON.
                 if detail.isEmpty {
                     detail = outText.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
             }
-            if detail.isEmpty {
-                detail = "agy 退出码 \(result.exitCode)"
-            } else {
-                detail = Self.extractMeaningfulErrorDetail(from: detail)
-            }
+            detail = Self.extractMeaningfulErrorDetail(from: detail)
             throw ProviderError.classifyFailure(
                 provider: .antigravity,
                 rawDetail: detail)
@@ -85,8 +81,8 @@ struct AntigravityProvider: UsageProvider, Sendable {
            !status.isEmpty,
            status.uppercased() != "SUCCESS"
         {
-            let detail = decoded.error ?? decoded.response ?? "status=\(status)"
-            throw ProviderError.classifyFailure(provider: .antigravity, rawDetail: detail)
+            let detail = decoded.failureDetail ?? ""
+            throw ProviderError.classifyFailure(provider: .antigravity, rawDetail: extractMeaningfulErrorDetail(from: detail))
         }
 
         guard let rawGroups = decoded.command?.data?.groups, !rawGroups.isEmpty else {
@@ -237,7 +233,7 @@ struct AntigravityProvider: UsageProvider, Sendable {
     private static func bucketSortOrder(_ window: String?) -> Int {
         switch normalizedWindow(window) {
         case "5h": return 0
-        case "daily", "24h": return 1
+        case "daily", "24h", "1d": return 1
         case "weekly", "7d": return 2
         default: return 3
         }
@@ -264,7 +260,9 @@ struct AntigravityProvider: UsageProvider, Sendable {
         return lower.contains("gemini") && !lower.contains("claude") && !lower.contains("gpt")
     }
 
-    /// Prefer the failure line over unrelated startup logs when classifying verbose CLI errors.
+    /// Prefer the failure line over unrelated startup logs when classifying verbose CLI errors. Uses the shared
+    /// classifier, so every auth, timeout and network pattern counts, and a root cause beats a later generic
+    /// `Error: exit status 1`.
     static func extractMeaningfulErrorDetail(from raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 240 else { return trimmed }
@@ -272,42 +270,23 @@ struct AntigravityProvider: UsageProvider, Sendable {
         let lines = trimmed
             .split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .filter { line in
+                let lower = line.lowercased()
+                return !line.isEmpty && !lower.hasPrefix("usage:") && !lower.hasPrefix("run '") && !lower.hasPrefix("try '")
+            }
 
+        if let actionable = lines.last(where: {
+            ProviderError.classifyFailure(provider: .antigravity, rawDetail: $0).kind != .processFailed
+        }) {
+            return actionable
+        }
         if let explicit = lines.last(where: { line in
             let lower = line.lowercased()
-            return lower.hasPrefix("error:") || lower.hasPrefix("failed to ") || lower.hasPrefix("fatal:")
+            return lower.hasPrefix("error:") || lower.hasPrefix("failed to ") || lower.hasPrefix("fatal:") || isGlogErrorLine(line)
         }) {
             return explicit
         }
-
-        // Before falling back to `lines.last` (which may be CLI help text like `Run 'agy usage --help'`),
-        // scan backward for glog error/fatal lines (`E1206 ...` / `F1206 ...`) or actionable failure keywords.
-        if let glogOrActionable = lines.last(where: { line in
-            let lower = line.lowercased()
-            if lower.hasPrefix("usage:") || lower.hasPrefix("run '") || lower.hasPrefix("try '") {
-                return false
-            }
-            if isGlogErrorLine(line) {
-                return true
-            }
-            return lower.contains("unauthenticated")
-                || lower.contains("unauthorized")
-                || lower.contains("not logged in")
-                || lower.contains("timed out")
-                || lower.contains("i/o timeout")
-                || lower.contains("deadline exceeded")
-                || lower.contains("dial tcp")
-                || lower.contains("connection refused")
-                || lower.contains("connection reset")
-        }) {
-            return glogOrActionable
-        }
-
-        if let tail = lines.last, !tail.isEmpty {
-            return tail
-        }
-        return String(trimmed.suffix(280))
+        return lines.last ?? String(trimmed.suffix(280))
     }
 
     private static func isGlogErrorLine(_ line: String) -> Bool {
@@ -336,10 +315,15 @@ private struct AgyUsageEnvelope: Decodable {
     let status: String?
     let response: String?
     let error: String?
+    let message: String?
     let command: AgyCommand?
 
     var hasPayload: Bool {
-        command?.data?.groups != nil || status != nil || error != nil
+        command?.data?.groups != nil || status != nil || error != nil || message != nil
+    }
+
+    var failureDetail: String? {
+        [error, message, response].lazy.compactMap { $0 }.first { !$0.isEmpty }
     }
 }
 

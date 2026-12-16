@@ -1,6 +1,6 @@
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.1` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.2` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -82,7 +82,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.5.1/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about a minute and puts the executable at `~/.local/share/agent-quota/<target>/2.5.2/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer rejects `--mcp` and refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -104,11 +104,11 @@ The examples below use the current source. The v2.0.1 release uses the previous 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.1/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.2/agent-quota"'
 agent-quota --version
 ```
 
-`--version` works offline. Run `agent-quota` for automatic language selection, or `agent-quota zh` or `agent-quota en` for one query. Terminals default to monospace; pipes and redirects default to chat spacing (including nonbreaking spaces). Override with `agent-quota en --layout monospace` or `agent-quota --layout chat`. Invalid arguments print usage to stderr and exit with code 2 without querying providers.
+`--version` works offline. Run `agent-quota` for automatic language selection, or `agent-quota zh` or `agent-quota en` for one query. Terminals default to monospace; pipes and redirects default to chat spacing (including nonbreaking spaces). Override with `agent-quota en --layout monospace` or `agent-quota --layout chat`; `--layout` may appear in any position. Invalid arguments print usage to stderr and exit with code 2 without querying providers.
 
 ### Hermes only
 
@@ -127,7 +127,7 @@ Reopen Hermes and send **`/acc`**. The first request compiles and caches the exe
 - When no reset time is available, `𝙵𝚞𝚕𝚕` indicates a full quota and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗` means the reset time is unknown, not the remaining percentage. A valid countdown still appears at 100%.
 - Terminal and chat output use different spacing. Both languages use `𝙵𝚞𝚕𝚕` and `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`. When a reset is due, the label is `𝙽𝚘𝚠` in English or `即将刷新` in Chinese. Alignment depends on the client and its support for Braille and mathematical monospace glyphs.
 - Automatic selection checks Hermes display settings, process locale, then macOS preferences. Non-Chinese or unknown defaults to English. Gateways use the host's settings, not your phone's.
-- For legacy Hermes quick commands, a single terminal language argument may also be empty, `auto` or a BCP-47 tag such as `zh-CN` or `pt-BR`; non-Chinese shows English.
+- For legacy Hermes quick commands, a single terminal language argument may also be empty, `auto` or a BCP-47 tag such as `zh-CN` or `pt-BR`; non-Chinese shows English. So any two- or three-letter word, such as `foo`, is read as a language code and runs one English query instead of a usage error.
 
 ## Migration and removal
 
@@ -142,7 +142,7 @@ Since 2.0.0, Agent Quota registers only `/acc` in Hermes. Language selection is 
 
 Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule. Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access. Claude may show a cached result up to an hour old or round usage below 1% down to zero. If a future CLI sends `/usage` to a model, one query may incur costs; stop retrying if warned.
 
-Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (`defaults read -g AppleLanguages`). Child processes receive only home, user, temporary-directory, locale, `PATH`, proxy and CLI configuration-directory variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_*`).
+Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (`defaults read -g AppleLanguages`). The compiled helper receives only home, user, temporary-directory, locale, `PATH`, proxy and CLI configuration-directory variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_*`). Each vendor CLI gets a rebuilt `PATH` of checked system and tool directories instead of the inherited one; `CODEX_HOME` goes only to Codex and `CLAUDE_CONFIG_DIR` only to Claude Code.
 
 Antigravity shows nonempty Gemini groups in the order returned (up to 16 groups, 8 windows per group). Group names appear only when there is more than one group. Names that coincide after sanitization and truncation are numbered in order. Window lengths are not inferred from group or model names.
 
@@ -158,7 +158,7 @@ Invalid `language` or `layout` values and unknown input fields return an `acc_us
 
 Hermes builds in the active profile’s `cache/agent-quota`; the Claude Code plugin builds in `cache` under its directory in `~/.claude/plugins/data/`. Both forward only the variables listed above. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. Query timeouts are 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis. Active extra usage billing displays a warning.
 
-**Swift build cache:** Each MCP or CLI target reuses compiled modules across versions in `~/.local/share/agent-quota/<target>/swift-modules`. Hermes uses `cache/agent-quota/swift-modules` in the active profile. These private directories are not shared across clients and do not store quota or login data. The installer leaves caches in place. When removing a target, you may remove its `swift-modules` directory once no build is running.
+**Swift build cache:** Each MCP or CLI target reuses compiled modules across versions in `~/.local/share/agent-quota/<target>/swift-modules`. Hermes uses `cache/agent-quota/swift-modules` in the active profile, and the Claude Code plugin uses `cache/swift-modules` in its plugin data directory (`${CLAUDE_PLUGIN_DATA}`). These private directories are not shared across clients and do not store quota or login data. The installer leaves caches in place. When removing a target, you may remove its `swift-modules` directory once no build is running.
 
 ## Local development
 

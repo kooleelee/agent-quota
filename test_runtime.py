@@ -171,6 +171,9 @@ if [ "$1"'''))
             self.assertNotIn('private-123',p.stdout+p.stderr)
         self.fixture('agy','not logged in',1)
         self.assertIn('agy login',self.invoke('en').stdout)
+        # An error status in `message` with exit 0 is classified too.
+        self.fixture('agy','{"status":"error","message":"not logged in"}',0)
+        self.assertIn('agy login',self.invoke('en').stdout)
 
     def test_billing_requires_affirmative_status(self):
         for line, active in [("Not using your overages", False),
@@ -221,7 +224,8 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         self.assertIn('𝟹𝟶%',section)
 
     def test_cli(self):
-        for args in [('oops',), ('--oops',), ('--layout',), ('en','zh'), ('--mcp','--layout','bad')]:
+        for args in [('oops',), ('--oops',), ('--layout',), ('en','zh'), ('--mcp','--layout','bad'),
+                     ('--layout','chat','--layout','chat'), ('--layout','chat','--version')]:
             p = self.invoke(*args)
             self.assertEqual((p.returncode, p.stdout), (2,''),args)
             self.assertIn('agent-quota',p.stderr)
@@ -229,6 +233,8 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         self.assertIn('\u00a0', self.invoke('en').stdout)
         self.assertIn('剩余额度', self.invoke('zh','--layout','chat').stdout)
         self.assertIn('Remaining          Resets in', self.invoke('--layout','monospace').stdout)
+        # --layout may come first, as with the Claude Code /acc options.
+        self.assertIn('Remaining          Resets in', self.invoke('--layout','monospace','en').stdout)
         # Legacy Hermes quick commands pass display.language, which may be empty, auto or a BCP-47 tag.
         self.assertIn('剩余额度', self.invoke('zh-CN').stdout)
         for legacy in ('', 'auto', 'pt-BR'):
@@ -291,12 +297,14 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
     def test_protocol_errors(self):
         invalid = {'jsonrpc':'2.0','method':'tools/call','params':{'name':'acc_usage'},'id':True}
         lines = ['', '  ', '{', '[]', '{}', json.dumps(invalid), '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+                 '{"jsonrpc":"2.0","method":"ping","params":null,"id":"null-params"}',
                  '{"jsonrpc":"2.0","method":"ping","id":"ok"}']
         p = self.invoke('--mcp', data='\n'.join(lines)+'\n')
         replies = [json.loads(line) for line in p.stdout.splitlines()]
-        self.assertEqual([r['error']['code'] for r in replies[:-1]],[-32700,-32600,-32600,-32600])
-        self.assertTrue(all(r['id'] is None for r in replies[:-1]))
-        self.assertEqual(replies[-1]['id'],'ok')
+        self.assertEqual([r['error']['code'] for r in replies[:-2]],[-32700,-32600,-32600,-32600])
+        self.assertTrue(all(r['id'] is None for r in replies[:-2]))
+        self.assertEqual([r['id'] for r in replies[-2:]],['null-params','ok'])
+        self.assertEqual(replies[-2]['result'],{})
         self.assertEqual(self.log.read_text(),'')
 
     def test_gemini_groups(self):

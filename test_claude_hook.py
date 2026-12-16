@@ -1,5 +1,6 @@
 """Claude Code /acc hook and plugin manifests. Offline: a stub runtime, never a real quota CLI."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -18,9 +19,10 @@ build_spec.loader.exec_module(build)
 
 class StubRuntime:
     def __init__(self, language='en', report='report'):
-        self.language, self.report, self.calls = language, report, []
+        self.language, self.report, self.calls, self.environ = language, report, [], None
 
-    def _language(self, preference):
+    def _language(self, preference, environ=None):
+        self.environ = environ
         return self.language
 
     def run_cached(self, cache, args, *, chinese):
@@ -96,6 +98,24 @@ class HookTests(unittest.TestCase):
         result = self.run_script(json.dumps(event()), 'relative')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('data directory', json.loads(result.stdout)['reason'])
+
+    def test_language_uses_given_environment(self):
+        runtime = StubRuntime()
+        environ = {'LANG': 'zh_CN.UTF-8'}
+        hook.answer(event(), '/data', environ, runtime)
+        self.assertIs(runtime.environ, environ)
+        self.assertEqual(hook.load_runtime()._language(None, environ), 'zh')
+
+    def test_empty_argument_falls_back_to_variable(self):
+        from unittest.mock import patch
+        import io
+        seen = []
+        with patch.object(hook, 'answer', lambda event, data, environ: seen.append(data) or ''), \
+                patch.object(sys, 'argv', ['claude_hook.py', '']), \
+                patch.object(sys, 'stdin', io.StringIO('{}')), \
+                patch.dict(os.environ, {'CLAUDE_PLUGIN_DATA': '/plugin-data'}):
+            hook.main()
+        self.assertEqual(seen, ['/plugin-data'])
 
     def test_script_ignores_bad_input(self):
         for stdin in ('', 'not json', json.dumps(event('other'))):

@@ -113,6 +113,7 @@ def build_binary(binary):
 
 
 MACHO = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')  # 64-bit Mach-O, universal binary
+MAX_PROGRAM_BYTES = 64 << 20  # Agent Quota is a few MB; never read a large unrelated file into memory.
 
 
 def _semver(text):
@@ -122,8 +123,8 @@ def _semver(text):
 def program_version(path):
     """Agent Quota version of an executable, or None. Never run a file without our marker."""
     with open(path, 'rb') as f:
-        data = f.read()
-    if not data.startswith(MACHO) or b'Agent Quota' not in data:
+        data = f.read(MAX_PROGRAM_BYTES + 1)
+    if len(data) > MAX_PROGRAM_BYTES or not data.startswith(MACHO) or b'Agent Quota' not in data:
         return None
     try:
         out = subprocess.run([str(path), '--version'], capture_output=True, text=True, timeout=10,
@@ -149,8 +150,10 @@ def already_built(binary):
 def check_program(path):
     """An existing user-owned program under HOME, outside the versioned installs this script manages."""
     home = Path.home()
-    if not path.is_absolute():
-        raise SystemExit('Use an absolute path / 请使用绝对路径: '+str(path))
+    if not home.is_absolute() or home == Path('/') or os.geteuid() == 0:
+        raise SystemExit('Use a normal local user account, not root. / 请使用普通本地用户账户。')
+    if not path.is_absolute() or '..' in path.parts:
+        raise SystemExit('Use an absolute path without .. / 请使用不含 .. 的绝对路径: '+str(path))
     managed = home/'.local'/'share'/'agent-quota'
     if managed in path.parents:
         raise SystemExit('Versioned install: build the new version with --target and switch the client entry. / '
@@ -189,24 +192,33 @@ def update_binary(path, *, dry_run):
     if os.path.lexists(backup):
         raise SystemExit('Backup already exists; not changed / 备份已存在，未更改: '+str(backup))
     built = Path.home()/'.local'/'share'/'agent-quota'/'cli'/VERSION/'agent-quota'
+    check_destination(built)  # Validates existing folders; creates nothing.
+    reuse = already_built(built)  # Same checks as a repeated --target install.
+    if not reuse:
+        check_conflicts(built)
+        build['module_cache'](built.parent.parent)
     if dry_run:
-        check_destination(built)
         print(f'Preview only / 仅预览: {path} {old} → {VERSION}; backup / 备份 {backup}', file=sys.stderr)
         return
-    if not os.path.lexists(built):
+    if not reuse:
         install(built)
     if program_version(built) != VERSION:
         raise SystemExit('Built program failed its version check / 新程序版本校验失败: '+str(built))
     fd, stage = tempfile.mkstemp(dir=path.parent, prefix='.agent-quota-')
+    linked = False
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(built.read_bytes())
         os.chmod(stage, 0o700)
         os.link(path, backup)  # Atomic and never replaces: the old program stays reachable.
+        linked = True
         os.replace(stage, path)
     except BaseException:
         with suppress(OSError):
             os.unlink(stage)
+        if linked:  # Only our own link: the program keeps a single name and a retry is not blocked.
+            with suppress(OSError):
+                os.unlink(backup)
         raise
     if program_version(path) != VERSION:
         os.replace(backup, path)
@@ -246,12 +258,14 @@ def main():
             build['module_cache'](binary.parent.parent)
     if args.dry_run:
         print('Preview only / 仅预览: '+target, file=sys.stderr)
+        if reuse:
+            print(f'Already built; would reuse / 已编译，将直接复用: {binary}', file=sys.stderr)
     elif reuse:
         print(f'Already built for {target}; reusing. / 已编译，直接复用: {binary}', file=sys.stderr)
     elif target != 'hermes':
         install(binary)
         print(f'Built for {target}. No client settings changed. / 编译完成，未修改客户端配置。', file=sys.stderr)
-    if args.dry_run and target != 'hermes':
+    if args.dry_run and target != 'hermes' and not reuse:
         print('After installation only / 以下操作仅适用于正式安装后：', file=sys.stderr)
     if target == 'cli':
         print('Optional shell shortcut / 可选终端别名（仅当前会话）：', file=sys.stderr)

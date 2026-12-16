@@ -22,8 +22,11 @@ func isLanguagePreference(_ value: String) -> Bool {
 }
 
 // A single Unicode family for all bar cells. Padding depends on layout.
+private let gaugeLevels = Array("⣀⣄⣤⣦⣶⣷⣿")
+private let monoDigits = Array("𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿")
+
 private func gauge(_ percent: Int) -> String {
-    let levels = Array("⣀⣄⣤⣦⣶⣷⣿")
+    let levels = gaugeLevels
     let units = percent == 0 ? 0 : percent == 100 ? 48 : min(47, max(1, (percent * 48 + 50) / 100))
     return String((0..<8).map { levels[max(0, min(6, units - $0 * 6))] })
 }
@@ -54,8 +57,7 @@ func quotaHeading(english: Bool, terminal: Bool = false, periodWidth: Int = 2) -
 }
 
 private func mono(_ number: String) -> String {
-    let digits = Array("𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿")
-    return String(number.compactMap { $0.wholeNumberValue.map { digits[$0] } })
+    String(number.compactMap { $0.wholeNumberValue.map { monoDigits[$0] } })
 }
 
 private func clock(_ short: String) -> String? {
@@ -81,7 +83,8 @@ func groupTitles(_ groups: [QuotaGroup]) -> [String] {
         var n = 1
         while true {
             let suffix = " (\(n))"
-            let title = String(name.prefix(QuotaGroup.titleLimit - suffix.count)) + suffix
+            let stem = name.prefix(QuotaGroup.titleLimit - suffix.count).trimmingCharacters(in: .whitespaces)
+            let title = stem + suffix
             if reserved.insert(title).inserted { return title }
             n += 1
         }

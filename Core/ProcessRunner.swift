@@ -52,28 +52,7 @@ final class BoundedDataBuffer: Sendable {
         self.maxBytes = maxBytes
     }
 
-    /// Appends up to `maxBytes`. Returns `true` if limit was exceeded.
-    @discardableResult
-    func append(_ chunk: Data) -> Bool {
-        // An empty chunk drops nothing, so it never reports the limit as exceeded.
-        guard !chunk.isEmpty else { return false }
-        return state.withLock { s in
-            let remaining = maxBytes - s.data.count
-            if remaining <= 0 {
-                s.exceeded = true
-                return true
-            }
-            if chunk.count > remaining {
-                s.data.append(chunk.prefix(remaining))
-                s.exceeded = true
-                return true
-            }
-            s.data.append(chunk)
-            return false
-        }
-    }
-
-    /// Appends up to `maxBytes` directly from a byte slice without intermediate `Data` allocation.
+    /// Appends up to `maxBytes` from a byte slice. Returns `true` if the limit was exceeded.
     @discardableResult
     func append(_ slice: ArraySlice<UInt8>) -> Bool {
         guard !slice.isEmpty else { return false }
@@ -97,7 +76,7 @@ final class BoundedDataBuffer: Sendable {
         state.withLock { ($0.data, $0.exceeded) }
     }
 
-    /// Decodes captured bytes safely; if truncated at the cap, drops the incomplete trailing token (B20-STDERRCUT).
+    /// Decodes captured bytes safely; if truncated at the cap, drops the incomplete trailing token.
     func safeUTF8Text() -> String {
         let snap = snapshot()
         return Self.safeUTF8Text(from: snap.data, truncated: snap.exceeded)

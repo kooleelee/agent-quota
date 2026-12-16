@@ -28,6 +28,51 @@ import CoreText
     }
     print("OK: Claude legacy and 2.1.345, progress, scopes, time zones and missing/invalid resets")
  }
+ static func reviewFixes() {
+    func kind(_ body: () throws -> Any) -> ProviderErrorKind? {
+        do { _ = try body(); return nil } catch let e as ProviderError { return e.kind } catch { return nil }
+    }
+    // Antigravity: an error in `message` is classified; a root cause beats a later generic line.
+    precondition(kind { try AntigravityProvider.parseUsageOutput(#"{"status":"error","message":"Unauthorized"}"#) } == .authRequired)
+    let noise = String(repeating: "I1206 starting agent component\n", count: 10)
+    let verbose = noise + "dial tcp: lookup example.invalid: no such host\nError: exit status 1\nRun 'agy usage --help'"
+    precondition(AntigravityProvider.extractMeaningfulErrorDetail(from: verbose).hasPrefix("dial tcp"))
+    let loggedOut = noise + "Error: request failed\nE1206 login required for this account\nError: exit status 1"
+    let detail = AntigravityProvider.extractMeaningfulErrorDetail(from: loggedOut)
+    precondition(ProviderError.classifyFailure(provider: .antigravity, rawDetail: detail).kind == .authRequired, detail)
+    // Whole-word TLS / DNS only.
+    precondition(ProviderError.classifyFailure(provider: .codex, rawDetail: "tls handshake failed").kind == .networkFailure)
+    precondition(ProviderError.classifyFailure(provider: .codex, rawDetail: "outlasts dnsmasq").kind == .processFailed)
+    // Claude: unknown zone is unknown, not local time; other sign-in prompts after exit 0 mean sign in.
+    precondition(ClaudeCodeProvider.parseResetText("Dec 15 at 12am (Mars/Olympus_Mons)") == nil)
+    precondition(ClaudeCodeProvider.parseResetText("Dec 15 at 12am (UTC)") != nil)
+    precondition(kind { try ClaudeCodeProvider.parseUsageCommandOutput(
+        stdout: Data(#"{"result":"Not logged in. Token expired."}"#.utf8), stderr: Data(), exitCode: 0) } == .authRequired)
+    precondition(kind { try ClaudeCodeProvider.parseUsageCommandOutput(
+        stdout: Data(#"{"result":"Usage is temporarily unavailable."}"#.utf8), stderr: Data(), exitCode: 0) } == .networkFailure)
+    // Invalid UTF-8 on one line must not hide a model-call marker on another.
+    var marked = Data(#"{"num_turns":1,"result":"hi"}"#.utf8); marked.append(Data([0x0A, 0xFF, 0xFE, 0x0A]))
+    do { _ = try ClaudeCodeProvider.parseUsageCommandOutput(stdout: marked, stderr: Data(), exitCode: 0); preconditionFailure("no detection") }
+    catch is ProviderError { preconditionFailure("model call hidden by invalid UTF-8") } catch {}
+    // Scopes sharing a 16-character prefix stay separate windows with 16-character captions.
+    let scopes = ClaudeCodeProvider.parseUsageText("""
+    Current week (Experimental Model A): 10% used
+    Current week (Experimental Model B): 20% used
+    """).windows
+    precondition(scopes.count == 2 && scopes.allSatisfy { $0.caption.count <= 16 }, "\(scopes)")
+    // Codex: an entry without windows never takes one of the 16 group slots.
+    let ids = (0..<17).map { String(format: "limit-%02d", $0) }
+    var byId = ids.dropFirst().map { #""\#($0)":{"primary":{"usedPercent":10}}"# }
+    byId.insert(#""\#(ids[0])":{}"#, at: 0)
+    let json = Data(#"{"rateLimitsByLimitId":{\#(byId.joined(separator: ","))}}"#.utf8)
+    let result = try! JSONDecoder().decode(CodexRateLimitsResult.self, from: json)
+    precondition(try! CodexProvider.parseRateLimitsResult(result).groups.count == 16)
+    // Renumbered group titles never end the stem with a space.
+    let window = QuotaWindow(period: .days(1), remainingFraction: 1, resetState: .untouched)
+    let same = QuotaGroup(shortTitle: "Gemini 3 Pro Previe Alpha", windows: [window])
+    precondition(groupTitles([same, same]).allSatisfy { !$0.contains("  ") }, "\(groupTitles([same, same]))")
+    print("OK: review fixes (Antigravity errors, TLS/DNS words, Claude zones and sign-in, Codex group cap, titles)")
+ }
  static func main() {
     precondition(AgentQuotaIdentity.claudeDirectory == "com.koolee.agent-quota.claude-cli")
     precondition(AntigravityProvider().timeoutSeconds == 22, "Fixture and production timeouts must match")
@@ -65,6 +110,7 @@ import CoreText
         precondition(!isLanguagePreference(refused), refused)
     }
     print("OK: preference, environment, macOS, English fallback and legacy language arguments")
+    reviewFixes()
     let now = Date()
     func window(_ n: Int, _ weekly: Bool, _ state: QuotaResetState? = nil) -> QuotaWindow {
         QuotaWindow(period: weekly ? .days(7) : .hours(5), remainingFraction: Double(n)/100,

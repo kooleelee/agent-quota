@@ -116,7 +116,7 @@ struct CodexProvider: UsageProvider, Sendable {
                 if (pfd.revents & Int16(POLLIN | POLLHUP)) != 0 {
                     let n = Darwin.read(stderrFD, &buf, buf.count)
                     if n > 0 {
-                        if stderrBuffer.append(Data(buf[0..<n])) {
+                        if stderrBuffer.append(buf[0..<n]) {
                             break
                         }
                     } else if n == 0 || (n < 0 && errno != EINTR) {
@@ -284,7 +284,7 @@ struct CodexProvider: UsageProvider, Sendable {
         let stderrText = stderrBuffer.safeUTF8Text()
         throw ProviderError.classifyFailure(
             provider: .codex,
-            rawDetail: stderrText.isEmpty ? "未收到 Codex 额度响应" : stderrText)
+            rawDetail: stderrText)
     }
 
     // MARK: - Pure Testable JSON-RPC Parsers (Typed Codable — Immune to CFBoolean Confusion)
@@ -355,7 +355,8 @@ struct CodexProvider: UsageProvider, Sendable {
         }
 
         var groups: [QuotaGroup] = []
-        for (key, snap) in entries.prefix(Sanitizer.maxGroupsPerProvider) {
+        // Cap groups with windows, like Antigravity: an empty entry never displaces a real one.
+        for (key, snap) in entries where groups.count < Sanitizer.maxGroupsPerProvider {
             var windows: [QuotaWindow] = []
             if let primary = snap.primary {
                 windows.append(buildWindow(primary, fallback: .hours(5)))
@@ -473,9 +474,7 @@ private struct JSONRPCEnvelopeHeader: Decodable {
 }
 
 private struct JSONRPCRateLimitsResponse: Decodable {
-    let id: Int?
     let result: CodexRateLimitsResult?
-    let error: JSONRPCErrorDTO?
 }
 
 struct CodexRateLimitsResult: Decodable {

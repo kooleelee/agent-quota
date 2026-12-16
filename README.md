@@ -1,6 +1,6 @@
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.1` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.2` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -82,7 +82,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.1/agent-quota`，安装器不修改客户端设置。
+- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.2/agent-quota`，安装器不修改客户端设置。
 - 一次只能指定一个目标。安装器拒绝 `--mcp`，也不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -104,11 +104,11 @@ v2.0.2 的 `acc_usage` 支持可选参数 `layout`。如果用 Markdown 代码�
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.1/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.2/agent-quota"'
 agent-quota --version
 ```
 
-`--version` 可离线检查版本。输入 `agent-quota` 自动选择语言，`agent-quota zh` 或 `agent-quota en` 只指定本次查询的语言。终端默认等宽布局，管道和重定向默认聊天布局（含不换行空格）。可用 `agent-quota en --layout monospace` 或 `agent-quota --layout chat` 覆盖。无效参数不会查询额度，错误用法写入 stderr，退出码为 2。
+`--version` 可离线检查版本。输入 `agent-quota` 自动选择语言，`agent-quota zh` 或 `agent-quota en` 只指定本次查询的语言。终端默认等宽布局，管道和重定向默认聊天布局（含不换行空格）。可用 `agent-quota en --layout monospace` 或 `agent-quota --layout chat` 覆盖，`--layout` 可放在任意位置。无效参数不会查询额度，错误用法写入 stderr，退出码为 2。
 
 ### 仅限 Hermes
 
@@ -127,7 +127,7 @@ hermes plugins install kooleelee/agent-quota --enable
 - 没有重置时间时，`𝙵𝚞𝚕𝚕` 表示满额，`𝚄𝚗𝚔𝚗𝚘𝚠𝚗` 表示重置时间未知，不影响剩余百分比。即使显示 100%，只要有有效的重置时间，仍会显示倒计时。
 - 终端和聊天窗口分别调整列间距。两种语言都用等宽的 `𝙵𝚞𝚕𝚕` 和 `𝚄𝚗𝚔𝚗𝚘𝚠𝚗`。到达重置时间时，中文显示「即将刷新」，英文显示 `𝙽𝚘𝚠`。字体需支持盲文点阵和数学等宽字符，实际对齐效果因客户端而异。
 - 自动选择语言时依次参考 Hermes 界面设置、进程语言环境和 macOS 首选语言。非中文或无法识别时默认英文。网关读取主机设置，不读取手机语言。
-- 为兼容旧版 Hermes 快捷命令，终端的单个语言参数也可以是空值、`auto` 或 BCP-47 代码（如 `zh-CN`、`pt-BR`），非中文按英文显示。
+- 为兼容旧版 Hermes 快捷命令，终端的单个语言参数也可以是空值、`auto` 或 BCP-47 代码（如 `zh-CN`、`pt-BR`），非中文按英文显示。因此任何两三个字母的词（如 `foo`）都会当作语言代码，按英文查询一次，而不会报用法错误。
 
 ## 旧版、更新与移除
 
@@ -142,7 +142,7 @@ Agent Quota 从 2.0.0 起在 Hermes 中只注册 `/acc`。语言由环境自动�
 
 基于 MIT 授权的 [ACC 用量监测](https://github.com/kooleelee/acc-usage-monitor)。按需并行查询，不轮询。Codex 使用 `account/rateLimits/read`；Claude Code 隔离运行 `/usage`，仅在命令失败且原因不明确时用 `auth status` 辅助判断登录状态；Antigravity 使用 `agy usage --json`。工具不直接读取登录凭证，各 CLI 自行连接官方服务。Claude 可能返回一小时内缓存、舍入小于 1% 的使用量；如未来 CLI 将 `/usage` 发给模型，单次查询可能计费，收到提示后勿重试。
 
-自动选择语言时，依次读取 Hermes 的 `display.language`、区域环境变量，以及 macOS 首选语言的第一项（`defaults read -g AppleLanguages`）。子进程只继承主目录、用户、临时目录、区域、`PATH`、代理和各 CLI 的配置目录变量（`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_*`）。
+自动选择语言时，依次读取 Hermes 的 `display.language`、区域环境变量，以及 macOS 首选语言的第一项（`defaults read -g AppleLanguages`）。编译出的程序只继承主目录、用户、临时目录、区域、`PATH`、代理和各 CLI 的配置目录变量（`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_*`）。各家 CLI 拿到的 `PATH` 是重新组装、逐一检查过的系统与工具目录，而不是原样继承；`CODEX_HOME` 只传给 Codex，`CLAUDE_CONFIG_DIR` 只传给 Claude Code。
 
 Antigravity 只显示非空的 Gemini 组。多个组按返回顺序分别显示组名和额度（最多 16 组，每组 8 个周期），单组不重复显示组名。组名经清理、截短后如有重名，按顺序加编号。周期根据服务返回的时长判断，不从组名或模型名猜测。
 
@@ -158,7 +158,7 @@ Antigravity 只显示非空的 Gemini 组。多个组按返回顺序分别显示
 
 Hermes 在当前配置的 `cache/agent-quota` 内编译，Claude Code 插件在 `~/.claude/plugins/data/` 下该插件目录的 `cache` 内编译，两者都只转发上述环境变量。运行成功后尝试保留当前程序和最近的一份历史程序，不清理独立客户端安装。Codex、Antigravity 和 Claude 的查询超时分别为 20、22 和 20 秒。Claude 额外登录诊断最多 4 秒。检测到超额计费时会显示警告。
 
-**Swift 编译缓存**：每个 MCP / CLI 目标在 `~/.local/share/agent-quota/<目标>/swift-modules` 下跨版本复用模块，Hermes 在当前配置的 `cache/agent-quota/swift-modules` 下复用。目录仅限当前用户，不跨客户端共享，不存放额度或登录信息。安装器不会自动删除缓存；移除目标时，确认没有编译任务后可单独删除该目标的 `swift-modules`。
+**Swift 编译缓存**：每个 MCP / CLI 目标在 `~/.local/share/agent-quota/<目标>/swift-modules` 下跨版本复用模块，Hermes 在当前配置的 `cache/agent-quota/swift-modules` 下复用，Claude Code 插件在插件数据目录（`${CLAUDE_PLUGIN_DATA}`）的 `cache/swift-modules` 下复用。目录仅限当前用户，不跨客户端共享，不存放额度或登录信息。安装器不会自动删除缓存；移除目标时，确认没有编译任务后可单独删除该目标的 `swift-modules`。
 
 ## 本地开发
 

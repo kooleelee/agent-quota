@@ -2,6 +2,8 @@ import Foundation
 
 extension AgentQuota {
     @MainActor static func serveMCP(defaultLayout: QuotaLayout) async {
+        // A client that closes the pipe early ends the server quietly instead of killing it with SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         let session = MCPSession(defaultLayout: defaultLayout)
         while let line = await session.nextLine() {
             session.receive(line)
@@ -35,11 +37,20 @@ extension AgentQuota {
     private func send(_ response: Object) {
         guard var data = try? JSONSerialization.data(withJSONObject: response) else { return }
         data.append(10)
-        FileHandle.standardOutput.write(data)
+        do {
+            try FileHandle.standardOutput.write(contentsOf: data)
+        } catch {
+            exit(0) // The client is gone; nobody is left to read a reply.
+        }
     }
 
     private func reject(_ code: Int, _ message: String) {
         send(["jsonrpc":"2.0", "id":NSNull(), "error":["code":code, "message":message] as Object])
+    }
+
+    /// An omitted or null `params` / `arguments` means no values; anything else must be an object.
+    private func object(_ value: Any?) -> Object? {
+        value == nil || value is NSNull ? Object() : value as? Object
     }
 
     private func requestKey(_ id: Any) -> RequestKey? {
@@ -82,7 +93,7 @@ extension AgentQuota {
             reject(-32600, "Invalid Request")
             return
         }
-        guard let params = (request["params"] ?? Object()) as? Object else {
+        guard let params = object(request["params"]) else {
             send(["jsonrpc":"2.0", "id":id, "error":["code":-32602,"message":"Invalid params"] as Object])
             return
         }
@@ -107,7 +118,7 @@ extension AgentQuota {
             response["result"] = ["tools":[tool]]
         case "tools/call":
             guard params["name"] as? String == "acc_usage",
-                  let args = (params["arguments"] ?? Object()) as? Object else {
+                  let args = object(params["arguments"]) else {
                 response["error"] = ["code":-32602, "message":"Expected acc_usage with an optional arguments object"] as Object
                 break
             }

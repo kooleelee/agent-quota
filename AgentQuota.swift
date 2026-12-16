@@ -11,16 +11,17 @@ import Foundation
         agent-quota --mcp [--layout chat|monospace]    MCP default layout / MCP 默认布局
         """
         func invalid() -> Never {
-            FileHandle.standardError.write(Data((usage + "\n").utf8))
+            try? FileHandle.standardError.write(contentsOf: Data((usage + "\n").utf8))
             exit(2)
         }
+        // `--layout X` may appear anywhere, at most once, like the Claude Code /acc options.
         var layout: QuotaLayout?
-        if args.count >= 2, args[args.count - 2] == "--layout" {
-            guard let value = QuotaLayout(rawValue: args.removeLast()) else { invalid() }
-            args.removeLast()
+        if let index = args.firstIndex(of: "--layout") {
+            guard index + 1 < args.count, let value = QuotaLayout(rawValue: args[index + 1]) else { invalid() }
+            args.removeSubrange(index...index + 1)
             layout = value
         }
-        guard args.count <= 1 else { invalid() }
+        guard args.count <= 1, !args.contains("--layout") else { invalid() }
         switch args.first {
         case "--mcp": await serveMCP(defaultLayout: layout ?? .chat)
         case "--version" where layout == nil:
