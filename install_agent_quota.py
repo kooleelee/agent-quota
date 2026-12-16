@@ -20,7 +20,8 @@ TARGETS = ('openmausbot','claude-desktop','cursor','vscode','codex','claude-code
 
 def plan(target, binary):
     if target == 'hermes':
-        return 'Hermes only / 仅 Hermes: check /acc for conflicts first. No changes made.\nhermes plugins install kooleelee/agent-quota --enable'
+        return ('Hermes: first check that no other /acc exists. No changes made. / '
+                'Hermes：请先确认没有同名 /acc，本次未做任何更改。\nhermes plugins install kooleelee/agent-quota --enable')
     if target == 'cli':
         return shlex.quote(str(binary))
     args = ['--mcp', '--layout', 'monospace'] if target == 'openmausbot' else ['--mcp']
@@ -231,7 +232,8 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='bash install.command', allow_abbrev=False, description='Agent Quota: select exactly one client / 明确指定一个安装目标。')
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--target',choices=TARGETS,action='append')
+    choice.add_argument('--target',choices=TARGETS,action='append',
+                        help='Client to build for / 要安装的客户端')
     choice.add_argument('--update-binary',metavar='PATH',type=Path,
                         help='Update one existing Agent Quota program in place, keeping a backup / 原地更新已有程序并保留备份')
     parser.add_argument('--dry-run',action='store_true',help='Preview only / 仅预览')
@@ -268,12 +270,15 @@ def main():
     if args.dry_run and target != 'hermes' and not reuse:
         print('After installation only / 以下操作仅适用于正式安装后：', file=sys.stderr)
     if target == 'cli':
-        print('Optional shell shortcut / 可选终端别名（仅当前会话）：', file=sys.stderr)
+        print('Optional shell shortcut for this session only / 可选终端别名（仅当前会话）：', file=sys.stderr)
         print('alias agent-quota=' + shlex.quote(shlex.quote(str(binary))), file=sys.stderr)
     elif target == 'claude-code':
-        print('Run only in the target project (local scope). / 仅在目标项目目录执行，仅当前用户可用。', file=sys.stderr)
+        print('For /acc, prefer the zero-token Claude Code plugin. Run this MCP command only in the target project '
+              '(local scope). / 日常查看推荐零 Token 的 Claude Code 插件；此 MCP 命令仅在目标项目目录执行，仅当前用户可用。',
+              file=sys.stderr)
     elif target == 'codex':
-        print(f'Review before running in {target}. / 请核对目标和作用范围，再决定是否执行下方命令。', file=sys.stderr)
+        print('Review the target and scope before running the command below. / 请核对目标和作用范围，再决定是否执行下方命令。',
+              file=sys.stderr)
     elif target != 'hermes':
         print(f'Add only acc to {target}, then verify acc_usage. / 请将下方 acc 条目添加到 {target}，保留已有配置，再验证 acc_usage。', file=sys.stderr)
     print(plan(target,binary))

@@ -1,6 +1,6 @@
 ---
 name: acc
-description: Agent Quota · 剩余额度 / Remaining Codex, Claude Code and Antigravity quota. Answered by the plugin's local hook without a model call.
+description: Agent Quota · 剩余额度 / Remaining Codex, Claude Code and Antigravity (Gemini) quota. Answered by the plugin's local hook without a model call.
 argument-hint: "[zh|en] [chat|monospace]"
 disable-model-invocation: true
 ---

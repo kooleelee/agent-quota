@@ -6,7 +6,7 @@
     {
       "name": "agent-quota",
       "source": "./",
-      "description": "/acc shows remaining Codex, Claude Code and Antigravity quota on macOS without a model call."
+      "description": "/acc shows remaining Codex, Claude Code and Antigravity (Gemini) quota on macOS without a model call."
     }
   ]
 }

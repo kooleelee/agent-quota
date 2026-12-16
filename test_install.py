@@ -246,7 +246,7 @@ class InstallTests(unittest.TestCase):
             self.assertIs(result['result']['isError'], True)
             self.assertIn('layout', result['result']['content'][0]['text'])
         self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),f'Agent Quota {VERSION}')
-        self.assertIn('agent-quota [zh | en',subprocess.check_output([binary,'--help'],text=True))
+        self.assertIn('agent-quota [zh|en] [--layout chat|monospace]',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)
         self.assertFalse((self.dest/'hermes').exists())
         # Installing the same version again reuses the program and prints the same entry.

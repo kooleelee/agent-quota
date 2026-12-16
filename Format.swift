@@ -100,19 +100,20 @@ func periodLabel(_ w: QuotaWindow) -> String {
     }
 }
 
-func render(_ w: QuotaWindow, english: Bool = false, terminal: Bool = false, periodWidth: Int = 2) -> String {
+func render(_ w: QuotaWindow, terminal: Bool = false, periodWidth: Int = 2) -> String {
     let label = periodLabel(w)
     let period = label + padding(max(0, periodWidth - label.count), terminal: terminal)
     let prefix = w.caption.isEmpty ? "" : w.caption + "\n"
     let short = QuotaFormatter.formatShortCountdown(for: w.resetState)
     let digits = mono(String(w.remainingPercent))
     let percent = padding(3 - digits.count, terminal: terminal) + digits + "%"
-    // The mathematical monospace alphabet has no CJK equivalents.
+    // Reset states use the mathematical monospace alphabet in every language. It has no CJK
+    // equivalents, and a row reads the same even when the host language is unknown.
     let reset: String
     switch short {
     case "Full": reset = "𝙵𝚞𝚕𝚕"
     case "--": reset = "𝚄𝚗𝚔𝚗𝚘𝚠𝚗"
-    case "Now": reset = english ? "𝙽𝚘𝚠" : "即将刷新"
+    case "Now": reset = "𝙽𝚘𝚠"
     default: reset = clock(short) ?? short
     }
     return prefix + [period, gauge(w.remainingPercent), percent, "·", reset].joined(separator: " ")

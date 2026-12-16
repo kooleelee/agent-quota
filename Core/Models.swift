@@ -31,6 +31,15 @@ enum ProviderID: String, Hashable, Sendable {
         }
     }
 
+    /// The variable that points this provider's CLI at another configuration directory.
+    var configVariable: String? {
+        switch self {
+        case .codex: return "CODEX_HOME"
+        case .claudeCode: return "CLAUDE_CONFIG_DIR"
+        case .antigravity: return nil
+        }
+    }
+
 }
 
 protocol UsageProvider: Sendable {

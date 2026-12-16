@@ -88,14 +88,14 @@ import CoreText
         let period = CodexProvider.period(minutes: minutes, fallback: .unknown)
         let w = QuotaWindow(period: period, remainingFraction: 0.5, resetState: .unknown)
         for terminal in [true,false] {
-            let row = render(w, english:true, terminal:terminal)
+            let row = render(w, terminal:terminal)
             guard row.hasPrefix(expected + " ") else { print("FAIL:",row); exit(1) }
         }
     }
     precondition(CodexProvider.period(minutes: nil, fallback: .hours(5)) == .hours(5))
     precondition(CodexProvider.period(minutes: 0, fallback: .days(7)) == .days(7))
     let scoped = ClaudeCodeProvider.parseUsageText("Current week (Sonnet only): 2% used").windows[0]
-    precondition(render(scoped, english:true).hasPrefix("Sonnet\n𝟽𝚍 "))
+    precondition(render(scoped).hasPrefix("Sonnet\n𝟽𝚍 "))
     precondition(!useEnglish("zh-Hans", ["LANG":"en_US.UTF-8"], ["en"]))
     precondition(useEnglish("en", ["LANG":"zh_CN"], ["zh"]))
     precondition(!useEnglish(nil, ["LC_MESSAGES":"zh_TW.UTF-8", "LANG":"en"], []))
@@ -117,7 +117,7 @@ import CoreText
                     resetState: state ?? .scheduled(now.addingTimeInterval(weekly ? 183630 : 9270)))
     }
     let rows = (0...100).flatMap { n in
-        [render(window(n,false)), render(window(n,true)), render(window(n,false,.unknown),english:true)]
+        [render(window(n,false)), render(window(n,true)), render(window(n,false,.unknown))]
     } + [render(window(100,false,.untouched)), render(window(0,true,.scheduled(now.addingTimeInterval(-1))))]
     for n in 0...100 {
         for weekly in [false, true] {
@@ -140,14 +140,12 @@ import CoreText
           normalized(render(window(83,true,.unknown))) == "𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟾𝟹% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗",
           rows.allSatisfy({ !$0.contains("—") && $0.contains("% · ") && !$0.contains("\u{2800}") })
     else { print("FAIL: expected clean quota and short reset time:",rows[0], rows[2]); exit(1) }
+    // Rows are language-neutral: every reset state uses the monospace alphabet.
     precondition(render(window(100,true)).hasSuffix("𝟷𝟶𝟶% · 𝟶𝟸𝚍 𝟶𝟹𝚑"))
-    precondition(render(window(100,true),english:true).hasSuffix("𝟷𝟶𝟶% · 𝟶𝟸𝚍 𝟶𝟹𝚑"))
     precondition(render(window(100,false,.untouched)).hasSuffix("𝟷𝟶𝟶% · 𝙵𝚞𝚕𝚕"))
-    precondition(render(window(100,false,.untouched),english:true).hasSuffix("𝟷𝟶𝟶% · 𝙵𝚞𝚕𝚕"))
-    precondition(render(window(30,false,.unknown),english:true).hasSuffix("𝟹𝟶% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗"))
+    precondition(render(window(30,false,.unknown)).hasSuffix("𝟹𝟶% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗"))
     precondition(render(window(0,false,.scheduled(now.addingTimeInterval(35)))).hasSuffix("𝟶% · 𝟶𝟶𝚑 𝟶𝟷𝚖"))
-    precondition(rows.last!.hasSuffix("% · 即将刷新"))
-    precondition(render(window(0,true,.scheduled(now.addingTimeInterval(-1))),english:true).hasSuffix("% · 𝙽𝚘𝚠"))
+    precondition(rows.last!.hasSuffix("% · 𝙽𝚘𝚠"))
     for font in [NSFont.systemFont(ofSize:16),NSFont(name:"Helvetica Neue",size:16)!,NSFont(name:"Arial",size:16)!,NSFont(name:"PingFang SC",size:16)!,NSFont(name:"Menlo",size:16)!] {
         func x(_ row: String, _ column: Int) -> CGFloat {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string:row,attributes:[.font:font]))

@@ -5,10 +5,10 @@ import Foundation
     static func main() async {
         var args = Array(CommandLine.arguments.dropFirst())
         let usage = """
-        Agent Quota · agent-quota [zh | en | --mcp | --version | --help]
-        agent-quota          Automatic language / 自动选择语言
-        agent-quota [zh|en] [--layout chat|monospace]    One CLI query / 仅本次终端查询
-        agent-quota --mcp [--layout chat|monospace]    MCP default layout / MCP 默认布局
+        Agent Quota · agent-quota [zh|en] [--layout chat|monospace] | --mcp | --version | --help
+        agent-quota                                    Automatic language / 自动选择语言
+        agent-quota [zh|en] [--layout chat|monospace]  Language and layout for this query / 指定本次查询的语言和布局
+        agent-quota --mcp [--layout chat|monospace]    MCP server and its default layout / MCP 服务及默认布局
         """
         func invalid() -> Never {
             try? FileHandle.standardError.write(contentsOf: Data((usage + "\n").utf8))
@@ -91,7 +91,7 @@ import Foundation
                 for (group, title) in zip(visible, groupTitles(visible)) {
                     if visible.count > 1 { lines.append(title) }
                     for window in group.windows {
-                        lines.append(render(window, english: english, terminal: terminal, periodWidth: width))
+                        lines.append(render(window, terminal: terminal, periodWidth: width))
                     }
                 }
             case nil: lines.append(english ? "Query failed" : "查询失败")
@@ -106,7 +106,12 @@ extension ProviderErrorKind {
         switch self {
         case .cliNotFound: return english ? "Not found: \(id.cliName)" : "未找到 \(id.cliName)"
         case .authRequired: return english ? "Sign in: \(id.loginHint)" : "请运行 \(id.loginHint) 登录"
-        case .invalidConfiguration: return english ? "Invalid configuration directory" : "配置目录无效或不安全"
+        case .invalidConfiguration:
+            // Name the variable so the user knows which override to fix.
+            guard let name = id.configVariable else {
+                return english ? "Invalid or unsafe configuration directory" : "配置目录无效或不安全"
+            }
+            return english ? "Invalid or unsafe \(name)" : "\(name) 无效或不安全"
         case .networkFailure: return english ? "Network unavailable" : "网络不可用"
         case .timeout: return english ? "Timed out" : "查询超时"
         case .invalidResponse: return english ? "Unexpected CLI response" : "无法识别返回数据"
@@ -115,11 +120,11 @@ extension ProviderErrorKind {
         case .cancelled: return english ? "Query cancelled" : "查询已取消"
         case .paused:
             if mcp {
-                return english ? "Model call detected. Queries paused in this process. Check your Claude CLI version before restarting."
-                    : "检测到模型调用，本进程已暂停查询。请先检查 Claude CLI 版本再重启。"
+                return english ? "Model call detected (may incur cost). Claude queries paused in this process. Check your Claude CLI version before restarting."
+                    : "检测到模型调用（可能计费），本进程已暂停 Claude 查询。请先检查 Claude CLI 版本再重启。"
             }
-            return english ? "Model call detected. Do not retry until you check your Claude CLI version."
-                : "检测到模型调用，请勿重试，先检查 Claude CLI 版本。"
+            return english ? "Model call detected (may incur cost). Do not retry until you check your Claude CLI version."
+                : "检测到模型调用（可能计费），请勿重试，先检查 Claude CLI 版本。"
         }
     }
 }

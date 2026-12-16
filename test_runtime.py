@@ -269,7 +269,10 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
         (self.folder/'claude.vars').unlink()
         self.env['CODEX_HOME'] = '../relative'
         (self.folder/'codex.vars').unlink()
-        self.assertIn('Invalid configuration directory',self.invoke('en').stdout)
+        out = self.invoke('en').stdout
+        # Each provider names the override to fix: a shared folder for Claude, a relative path for Codex.
+        self.assertIn('Claude Code\nInvalid or unsafe CLAUDE_CONFIG_DIR', out)
+        self.assertIn('Codex\nInvalid or unsafe CODEX_HOME', out)
         self.assertFalse((self.folder/'claude.vars').exists())
         self.assertFalse((self.folder/'codex.vars').exists())
 

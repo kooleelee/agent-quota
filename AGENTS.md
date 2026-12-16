@@ -20,11 +20,11 @@ Check `hermes plugins list` and `hermes config get quick_commands.acc`.
 | old plugin `hermes-acc` (the new plugin stays inactive beside it) | Stop and ask before removing it. |
 | `/acc` that is not Agent Quota (`Not an Agent Quota program`) | Stop and ask. |
 
-Ask the user to send `/acc`. The first run after a plugin install or update compiles for about 35 seconds. A new plugin loads into the running gateway without a restart; an updated program takes effect at once. Plugins then update themselves daily (`hermes plugins auto-update`).
+Ask the user to send `/acc`. The first run after a plugin install or update compiles for about 30–60 seconds. A new plugin loads into the running gateway without a restart; a terminal session that was already open needs a new session. If the install output asks for `hermes gateway restart`, pass that on and let the user restart when idle. An updated program takes effect at once. Plugins then update themselves daily (`hermes plugins auto-update`).
 
 ## Claude Code
 
-Check `claude plugin list`.
+Requires Claude Code 2.1.295 or later (`claude --version`); if it is older, ask the user to update Claude Code first. Check `claude plugin list`.
 
 | Found | Do |
 |---|---|
@@ -32,7 +32,7 @@ Check `claude plugin list`.
 | not installed | `claude plugin marketplace add kooleelee/agent-quota`, then `claude plugin install agent-quota@agent-quota` (user scope, so `/acc` also works in sessions without a folder) |
 | another plugin or command named `acc` | Stop and ask. |
 
-Leave an existing `acc` MCP server as it is. Ask the user to start a new session and send `/acc`. Success looks like a blocked prompt with the report and no model reply: a hook card in the desktop app, `UserPromptExpansion operation blocked by hook:` in the terminal.
+Leave an existing `acc` MCP server as it is. Ask the user to start a new session and send `/acc`, and tell them that success looks like a blocked prompt with the report and no model reply: a hook card in the desktop app, `UserPromptExpansion operation blocked by hook:` in the terminal.
 
 ## Other MCP clients
 

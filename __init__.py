@@ -181,7 +181,8 @@ def run_cached(cache, args, *, chinese):
     except subprocess.TimeoutExpired:
         return "Agent Quota timed out. Try again later." if not chinese else "Agent Quota 超时，请稍后重试。"
     except (OSError, ValueError, subprocess.CalledProcessError):
-        return "Agent Quota could not build or run. Check macOS and the Swift 6 toolchain." if not chinese else "Agent Quota 无法编译或运行，请检查 macOS 和 Swift 6 工具链。"
+        return ("Agent Quota could not build or run. On this Mac, check macOS 14+ and the Swift 6 toolchain (xcode-select --install)."
+                if not chinese else "Agent Quota 无法编译或运行，请在这台 Mac 上检查 macOS 14+ 和 Swift 6 工具链（xcode-select --install）。")
 
 
 def register(ctx):

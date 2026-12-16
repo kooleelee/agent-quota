@@ -87,12 +87,7 @@ enum CLIEnvironment {
     static func providerEnvironment(_ provider: ProviderID, extraSafePathDirs: [String]) throws -> [String: String] {
         let sourceEnv = ProcessInfo.processInfo.environment
         var env = whitelistedEnvironment(sourceEnv: sourceEnv, extraSafePathDirs: extraSafePathDirs)
-        let key: String
-        switch provider {
-        case .codex: key = "CODEX_HOME"
-        case .claudeCode: key = "CLAUDE_CONFIG_DIR"
-        case .antigravity: return env
-        }
+        guard let key = provider.configVariable else { return env }
         if let path = sourceEnv[key], !path.isEmpty {
             var info = stat()
             guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),

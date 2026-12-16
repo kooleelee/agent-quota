@@ -57,8 +57,8 @@ def answer(event, data, environ, runtime=None):
     if parsed is None:
         return block('用法：/acc [zh|en] [chat|monospace]' if chinese else 'Usage: /acc [zh|en] [chat|monospace]')
     if not data or not os.path.isabs(data):
-        return block('Agent Quota 缺少插件数据目录，请更新 Claude Code。' if chinese
-                     else 'Agent Quota has no plugin data directory. Update Claude Code.')
+        return block('Agent Quota 缺少插件数据目录，请将 Claude Code 更新到 2.1.295 或更高版本。' if chinese
+                     else 'Agent Quota has no plugin data directory. Update Claude Code to 2.1.295 or later.')
     # Terminals use one cell per character. The desktop and IDE views use proportional fonts.
     layout = parsed[1] or ('monospace' if environ.get('CLAUDE_CODE_ENTRYPOINT') == 'cli' else 'chat')
     report = runtime.run_cached(Path(data) / 'cache', [lang, '--layout', layout], chinese=chinese)
