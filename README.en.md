@@ -1,6 +1,8 @@
+<img src=".claude-plugin/icon.png" width="96" alt="Agent Quota icon">
+
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.5` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.5.6` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -98,7 +100,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about 30–60 seconds and puts the executable at `~/.local/share/agent-quota/<target>/2.5.5/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. The build takes about 30–60 seconds and puts the executable at `~/.local/share/agent-quota/<target>/2.5.6/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -109,7 +111,7 @@ bash install.command --target openmausbot
 
 > Call acc_usage with {"layout":"monospace"}. Return the result unchanged in a plain-text code block, preserving spaces.
 
-- `monospace`: for code blocks and terminals. Each missing digit takes one ASCII space. This is the default in newly generated OpenMausBot configurations.
+- `monospace`: for code blocks and terminals. Percentages are right-aligned. Each missing digit takes one ASCII space. This is the default in newly generated OpenMausBot configurations.
 - `chat`: for proportional text. Display it directly, without a code block. Other MCP targets default to this mode. A per-call override does not affect Hermes `/acc`.
 
 #### Terminal
@@ -117,7 +119,7 @@ bash install.command --target openmausbot
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.5/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.6/agent-quota"'
 agent-quota --version
 ```
 
@@ -141,7 +143,7 @@ agent-quota --version
 
 ## Privacy, cost and limits
 
-Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule.
+Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-usage-monitor). Queries run concurrently on demand, not on a schedule.
 
 ### Privacy and isolation
 
@@ -169,14 +171,14 @@ Based on the MIT-licensed [ACC Usage Monitor](https://github.com/kooleelee/acc-u
 
 ## Local development
 
-The repository directory is `agent-quota`. The Swift entry point is `AgentQuota` in `AgentQuota.swift`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
+The repository directory is `agent-quota`. Swift sources live in `Sources/`, with the entry point `AgentQuota` in `Sources/AgentQuota.swift`; tests live in `Tests/`. The root holds only the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
 The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, the Claude Code hook, CLI and MCP. It skips the optional Python SDK test by default.
 
 Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples and `.claude-plugin/plugin.json`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
+AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest discover -v -s Tests
 ```
 
-For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `test_runtime.py` runs `test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.
+For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `Tests/test_runtime.py` runs `Tests/test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `Tests/test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.

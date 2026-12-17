@@ -1,6 +1,8 @@
+<img src=".claude-plugin/icon.png" width="96" alt="Agent Quota 图标">
+
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.5` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.6` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -98,7 +100,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需半分钟到一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.5/agent-quota`，安装器不修改客户端设置。
+- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需半分钟到一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.6/agent-quota`，安装器不修改客户端设置。
 - 一次只能指定一个目标，安装器不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -117,7 +119,7 @@ bash install.command --target openmausbot
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.5/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.6/agent-quota"'
 agent-quota --version
 ```
 
@@ -137,11 +139,11 @@ agent-quota --version
 - Hermes 插件：`hermes plugins update agent-quota` 或 `hermes plugins remove agent-quota`，不适用于旧 ID 或快捷命令版。
 - Claude Code 插件：先运行 `claude plugin marketplace update agent-quota`，再运行 `claude plugin update agent-quota@agent-quota`；移除用 `claude plugin uninstall agent-quota@agent-quota`。只在版本号变化时更新。
 - MCP / CLI：安装器提示同一目标的其他版本，保留旧文件；同版本已有 `acc` 或 `agent-quota` 时拒绝写入。新版本在不同目录编译。核对新路径后只切换选定客户端，保留旧版以便回退，勿将新旧版同时注册到同一客户端。旧版程序可能由多个客户端共用，不要为安装到另一客户端而清理它。移除时先断开对应条目，确认无人再使用后才删除该目标的版本目录。
-- 旧版 Hermes 快捷命令：用 `hermes config get quick_commands.acc` 找到它运行的程序，在仓库目录执行 `bash install.command --update-binary <程序路径>`。安装器先确认它是 Agent Quota，再原地替换，并把旧程序保留为 `<程序路径>.v<旧版本>`；输出里有回滚命令。无需同时安装插件。
+- 旧版 Hermes 快捷命令：用 `hermes config get quick_commands.acc` 找到它运行的程序，在仓库目录执行 `bash install.command --update-binary <程序路径>`。安装器先确认它是 Agent Quota，再原地替换，并把旧程序保留为 `<程序路径>.v<旧版本>`；输出里有回滚命令。不要再安装插件版。
 
 ## 隐私、成本与限制
 
-基于 MIT 授权的 [ACC 用量监测](https://github.com/kooleelee/acc-usage-monitor)。按需并行查询，不轮询。
+本项目采用 [MIT 许可证](LICENSE)，基于 MIT 授权的 [ACC 用量监测](https://github.com/kooleelee/acc-usage-monitor)。按需并行查询，不轮询。
 
 ### 隐私与隔离
 
@@ -169,14 +171,14 @@ agent-quota --version
 
 ## 本地开发
 
-仓库目录为 `agent-quota`，Swift 入口为 `AgentQuota.swift` 中的 `AgentQuota`。`install.command` 调用 `install_agent_quota.py`。以下命令在仓库根目录运行，安装测试使用临时目录。
+仓库目录为 `agent-quota`。Swift 源码在 `Sources/`，入口为 `Sources/AgentQuota.swift` 中的 `AgentQuota`；测试在 `Tests/`；根目录只放插件和安装器需要的入口文件，插件图标在 `.claude-plugin/icon.png`。`install.command` 调用 `install_agent_quota.py`。以下命令在仓库根目录运行，安装测试使用临时目录。
 
 以下离线测试包括安装器真实编译、Swift 解析与排版、Hermes 适配器、Claude Code hook、CLI 和 MCP。默认跳过可选的 Python SDK 测试。
 
 版本号只在 `plugin.yaml` 修改，再运行 `python3 -B build_support.py --update-docs` 更新示例和 `.claude-plugin/plugin.json`。安装器、Hermes 与测试共用 `build_support.py`，在临时目录生成 Swift 版本号与查询超时配置。
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
+AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest discover -v -s Tests
 ```
 
-完整验证请使用已安装 `mcp` SDK（已验证 2.3.0）的 Python 3.10+，在 `python3` 前加 `AGENT_QUOTA_SDK_TEST=1`。显式启用后，缺少 SDK 会导致测试失败。`test_runtime.py` 使用独立测试程序和模拟 CLI 运行 `test_mcp.py`，不读取真实额度。若直接设置 `AGENT_QUOTA_SERVER` 指向正式程序运行 `test_mcp.py`，则会发起实际查询，请先确认授权与费用风险。
+完整验证请使用已安装 `mcp` SDK（已验证 2.3.0）的 Python 3.10+，在 `python3` 前加 `AGENT_QUOTA_SDK_TEST=1`。显式启用后，缺少 SDK 会导致测试失败。`Tests/test_runtime.py` 使用独立测试程序和模拟 CLI 运行 `Tests/test_mcp.py`，不读取真实额度。若直接设置 `AGENT_QUOTA_SERVER` 指向正式程序运行 `Tests/test_mcp.py`，则会发起实际查询，请先确认授权与费用风险。

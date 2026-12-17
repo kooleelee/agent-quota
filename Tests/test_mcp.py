@@ -1,8 +1,12 @@
 """Integration test: pass the built server path in AGENT_QUOTA_SERVER (test dependency: mcp)."""
 import asyncio
 import os
+from pathlib import Path
 import re
-from build_support import VERSION
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from build_support import VERSION  # noqa: E402
 
 
 async def check():

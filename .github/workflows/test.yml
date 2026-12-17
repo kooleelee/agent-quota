@@ -29,4 +29,4 @@ jobs:
       - name: Offline tests
         env:
           AGENT_QUOTA_BUILD_TEST: '1'
-        run: /usr/bin/python3 -B -m unittest -v test_install test_runtime test_adapter test_claude_hook
+        run: /usr/bin/python3 -B -m unittest discover -v -s Tests

@@ -1,10 +1,10 @@
-"""No real profiles or app configuration. Run with python3 -B test_install.py."""
+"""No real profiles or app configuration. Run from the repository root: python3 -B -m unittest discover -v -s Tests"""
 from pathlib import Path
 import json, os, subprocess, sys, tempfile, unittest
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 from build_support import VERSION, update_examples
-
-ROOT = Path(__file__).resolve().parent
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS installer")

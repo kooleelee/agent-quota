@@ -14,8 +14,9 @@ if len(_fields) != 1 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', _fields[0].s
     raise ValueError('Expected one version: X.Y.Z in plugin.yaml')
 VERSION = _fields[0].strip()
 
-COMMON = sorted((ROOT/'Core').glob('*.swift')) + [ROOT/'Format.swift']
-SOURCES = COMMON + [ROOT/'MCP.swift', ROOT/'AgentQuota.swift']
+SWIFT = ROOT/'Sources'
+COMMON = sorted((SWIFT/'Core').glob('*.swift')) + [SWIFT/'Format.swift']
+SOURCES = COMMON + [SWIFT/'MCP.swift', SWIFT/'AgentQuota.swift']
 BUILD_TIMEOUT = 150
 CODEX_SECONDS = 20
 CLAUDE_SECONDS = 20
@@ -62,7 +63,7 @@ def compile_swift(target, cache_root, *, mode='cli', capture_output=False):
     if mode not in ('cli', 'fixtures', 'unit'):
         raise ValueError('Unknown Swift build mode')
     modules = module_cache(cache_root, create=True)
-    sources = COMMON + [ROOT/'AgentQuotaTests.swift'] if mode == 'unit' else SOURCES
+    sources = COMMON + [ROOT/'Tests'/'AgentQuotaTests.swift'] if mode == 'unit' else SOURCES
     flags = ['-D', 'QUOTA_FIXTURES'] if mode == 'fixtures' else []
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(Path.home()), 'TMPDIR':stage,

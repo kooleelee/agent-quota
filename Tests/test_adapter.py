@@ -8,7 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('quota_adapter', Path(__file__).with_name('__init__.py'))
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location('quota_adapter', ROOT/'__init__.py')
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 
@@ -92,11 +93,16 @@ class AdapterTests(unittest.TestCase):
             self.assertIn('could not', adapter.quota())
             proc.assert_not_called()
 
+    def copy_sources(self, root):
+        (self.folder/'Sources').mkdir()
+        (self.folder/'plugin.yaml').write_bytes((root/'plugin.yaml').read_bytes())
+        for name in ('Format.swift', 'MCP.swift', 'AgentQuota.swift'):
+            (self.folder/'Sources'/name).write_bytes((root/'Sources'/name).read_bytes())
+
     def test_custom_query_budget(self):
         # A provider with a longer timeout must also extend the outer process budget.
-        root = Path(__file__).parent
-        for name in ('plugin.yaml', 'Format.swift', 'MCP.swift', 'AgentQuota.swift'):
-            (self.folder/name).write_bytes((root/name).read_bytes())
+        root = ROOT
+        self.copy_sources(root)
         source = (root/'build_support.py').read_text().replace('AGY_SECONDS = 22', 'AGY_SECONDS = 35')
         (self.folder/'build_support.py').write_text(source)
         with patch.object(adapter, '__file__', str(self.folder/'__init__.py')), \
@@ -123,9 +129,8 @@ class AdapterTests(unittest.TestCase):
 
     def test_build_helper_is_private_and_uses_current_source(self):
         import py_compile
-        root = Path(__file__).parent
-        for name in ('plugin.yaml', 'Format.swift', 'MCP.swift', 'AgentQuota.swift'):
-            (self.folder/name).write_bytes((root/name).read_bytes())
+        root = ROOT
+        self.copy_sources(root)
         helper = self.folder/'build_support.py'
         source = (root/helper.name).read_text() + '''
 import sys

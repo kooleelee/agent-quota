@@ -9,9 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from build_support import VERSION, compile_swift
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from build_support import VERSION, compile_swift
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS Swift runtime")
@@ -410,7 +411,7 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
             self.fail('AGENT_QUOTA_SDK_TEST=1 requires Python 3.10+ with the mcp SDK. '
                       'Omit this flag to run the offline suite without the SDK.')
         self.fixture('agy', '{"command":{"data":{"groups":[{"name":"Gemini","buckets":[{"id":"a","window":"14d","remaining_fraction":0.4}]}]}}}')
-        subprocess.run([sys.executable,'-B',ROOT/'test_mcp.py'], check=True, timeout=30,
+        subprocess.run([sys.executable,'-B',ROOT/'Tests'/'test_mcp.py'], check=True, timeout=30,
                        env=dict(os.environ, AGENT_QUOTA_SERVER=str(self.binary)))
         self.assertEqual(self.log.read_text().count('-p /usage'),2)
 

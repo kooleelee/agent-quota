@@ -8,7 +8,7 @@ import sys
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 spec = spec_from_file_location('claude_hook_under_test', ROOT/'claude_hook.py')
 hook = module_from_spec(spec)
 spec.loader.exec_module(hook)
