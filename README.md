@@ -1,6 +1,6 @@
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.4` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v2.5.5` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -98,7 +98,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需半分钟到一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.4/agent-quota`，安装器不修改客户端设置。
+- `--dry-run` 不写入文件。同版本已编译过时直接复用并再次输出接入方式；同版本目录中有其他 `agent-quota` 或 `acc`，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。正式编译约需半分钟到一分钟，程序保存在 `~/.local/share/agent-quota/<目标>/2.5.5/agent-quota`，安装器不修改客户端设置。
 - 一次只能指定一个目标，安装器不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
 - 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
@@ -117,7 +117,7 @@ bash install.command --target openmausbot
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.4/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.5.5/agent-quota"'
 agent-quota --version
 ```
 
