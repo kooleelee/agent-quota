@@ -1,0 +1,16 @@
+#!/usr/bin/python3 -I -X utf8
+"""Agent Quota, Python port: the command-line entry. See py/README.md.
+
+-X utf8 is required: without it Python 3.9 exits before running any code when LANG names a locale
+without a codeset, such as LANG=en_US or LANG=zh_CN ("nl_langinfo(CODESET) failed").
+"""
+import os
+import sys
+
+# -I leaves the script's folder off sys.path; add the package folder explicitly.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from agent_quota.cli import main  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
