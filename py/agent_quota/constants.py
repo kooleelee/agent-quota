@@ -24,13 +24,15 @@ def _version():
 
 
 def _budgets():
-    source = _read('build_support.py')
+    """`NAME = 20` or `A, B = 20, 4` lines at the top level of build_support.py."""
     values = {}
+    for names, numbers in re.findall(r'^([A-Z_]+(?:, *[A-Z_]+)*) = ([0-9]+(?:, *[0-9]+)*)$', _read('build_support.py'), re.M):
+        names, numbers = re.split(', *', names), re.split(', *', numbers)
+        if len(names) == len(numbers):
+            values.update(zip(names, map(float, numbers)))
     for name in ('CODEX_SECONDS', 'CLAUDE_SECONDS', 'AUTH_SECONDS', 'AGY_SECONDS'):
-        match = re.search(r'^%s = ([0-9]+)$' % name, source, re.M)
-        if match is None:
+        if name not in values:
             raise ValueError(f'{name} not found in build_support.py')
-        values[name] = float(match.group(1))
     return values
 
 

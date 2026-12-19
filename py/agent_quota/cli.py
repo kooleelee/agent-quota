@@ -1,8 +1,6 @@
-"""Port of Sources/AgentQuota.swift: arguments, the concurrent query and the printed report.
-
-Not ported yet: `--mcp` (Sources/MCP.swift).
-"""
+"""Port of Sources/AgentQuota.swift: arguments, the concurrent query and the printed report."""
 import os
+import signal
 import sys
 import threading
 
@@ -15,17 +13,26 @@ agent-quota                                    Automatic language / 自动选择
 agent-quota [zh|en] [--layout chat|monospace]  Language and layout for this query / 指定本次查询的语言和布局
 agent-quota --mcp [--layout chat|monospace]    MCP server and its default layout / MCP 服务及默认布局"""
 
-
-def _write(stream, text):
-    stream.buffer.write(text.encode('utf-8'))
-    stream.buffer.flush()
+_providers = None
 
 
-def fetch_report(providers=None):
-    """Queries every provider at once; maps provider id → ('snapshot', s) or ('failure', kind)."""
-    if providers is None:
+def providers():
+    """One list for the whole process, like Swift's static providers: the Claude pause persists."""
+    global _providers
+    if _providers is None:
         from .providers import default_providers
-        providers = default_providers()
+        _providers = default_providers()
+    return _providers
+
+
+def _write(fd, text):
+    view = memoryview(text.encode('utf-8'))
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def fetch_report():
+    """Queries every provider at once; maps provider id → ('snapshot', s) or ('failure', kind)."""
     rows = {}
 
     def query(provider):
@@ -36,7 +43,7 @@ def fetch_report(providers=None):
         except Exception:
             rows[provider.provider.id] = ('failure', PROCESS_FAILED)
 
-    threads = [threading.Thread(target=query, args=(provider,), daemon=True) for provider in providers]
+    threads = [threading.Thread(target=query, args=(provider,), daemon=True) for provider in providers()]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -44,15 +51,19 @@ def fetch_report(providers=None):
     return rows
 
 
+def _swift_argument(arg):
+    """CommandLine.arguments decodes invalid UTF-8 as U+FFFD; Python keeps surrogate escapes."""
+    return arg.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+
+
 def main(argv, fixtures=False):
     environment.FIXTURES = fixtures
-    args = list(argv)
+    args = [_swift_argument(arg) for arg in argv]
 
     def invalid():
-        _write(sys.stderr, USAGE + '\n')
+        _write(2, USAGE + '\n')
         return 2
 
-    # `--layout X` may appear anywhere, at most once, like the Claude Code /acc options.
     layout = None
     if '--layout' in args:
         index = args.index('--layout')
@@ -64,19 +75,22 @@ def main(argv, fixtures=False):
         return invalid()
     first = args[0] if args else None
     if first == '--mcp':
-        _write(sys.stderr, 'agent-quota (Python): --mcp is not ported yet; see py/README.md\n')
-        return 2
+        from .mcp import serve
+        serve(layout or CHAT, fetch_report)
+        return 0
+    # Swift leaves SIGPIPE at its default outside MCP: a closed stdout ends the process quietly.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     if first == '--version' and layout is None:
         from .constants import VERSION
-        _write(sys.stdout, f'Agent Quota {VERSION}' + (' [offline]' if fixtures else '') + '\n')
+        _write(1, f'Agent Quota {VERSION}' + (' [offline]' if fixtures else '') + '\n')
         return 0
     if first in ('--help', '-h'):
         if layout is not None:
             return invalid()
-        _write(sys.stdout, USAGE + '\n')
+        _write(1, USAGE + '\n')
         return 0
     if first is None or is_language_preference(first):
         selected = layout or (MONOSPACE if os.isatty(1) else CHAT)
-        _write(sys.stdout, render_report(fetch_report(), use_english(first), selected) + '\n')
+        _write(1, render_report(fetch_report(), use_english(first), selected) + '\n')
         return 0
     return invalid()

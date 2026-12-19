@@ -24,8 +24,8 @@ until the cutover; `Tests/test_parity.py` enforces that.
    `json` and `re` on an M1 Air. Import heavy modules lazily; never import `importlib.util`, `typing`,
    `tempfile` or `pathlib` on the query path (`constants.py` reads `build_support.py` as text for this reason).
 5. **One module per provider** (`providers/codex.py`, `claude_code.py`, `antigravity.py`), so agents can
-   work in parallel without touching the same file. Shared modules (`fjson`, `text`, `environment`,
-   `process`, `report`) change only with a parity run of everything.
+   work in parallel without touching the same file. Shared modules (`jsonvalue`, `models`, `text`, `tz`,
+   `environment`, `process`, `report`, `mcp`) change only with a parity run of everything.
 
 ## Layout / 结构
 
@@ -33,14 +33,16 @@ until the cutover; `Tests/test_parity.py` enforces that.
 |---|---|---|
 | `agent-quota` | – | Launcher: `py/agent-quota [zh\|en] [--layout chat\|monospace]` |
 | `agent_quota/cli.py` | `AgentQuota.swift` | Arguments, concurrent query (threads), printed report |
+| `agent_quota/mcp.py` | `MCP.swift` | `--mcp`: stdio JSON-RPC, one query in flight, byte templates |
 | `agent_quota/report.py` | `Format.swift`, `renderReport`, `ProviderErrorKind.message` | Layout characters: read `docs/layout.md` |
-| `agent_quota/models.py` | `Models.swift` | Values, error kinds, `classifyFailure`, countdowns |
+| `agent_quota/models.py` | `Models.swift` | Values, error kinds, `classifyBytes`, ISO 8601, civil dates, countdowns |
 | `agent_quota/text.py` | `Sanitizer`, Swift `String` | Grapheme clusters through ICU, Foundation trimming sets |
-| `agent_quota/fjson.py` | `JSONDecoder` | Foundation's acceptance rules (lazy validation, trailing commas, …) |
+| `agent_quota/jsonvalue.py` | `JSONValue` (`Models.swift`) | `json` with hooks: pairs with last-wins lookup, Int64, depth 64 |
+| `agent_quota/tz.py` | `TimeZone` | Identifier, abbreviation and `TimeZone.current` rules through ICU `ucal_*` and CF |
 | `agent_quota/environment.py` | `CLIEnvironment.swift` | CLI discovery, safe directories, child environment |
 | `agent_quota/macos.py` | CoreFoundation / CFNetwork | Preferred languages and system proxy through ctypes |
-| `agent_quota/process.py` | `ProcessRunner.swift` | Termination guard, bounded buffers |
-| `agent_quota/providers/*.py` | `*Provider.swift`, `ProviderRegistry.swift` | One module per provider |
+| `agent_quota/process.py` | `ProcessRunner.swift` | `runOneShot`, line sessions, termination guard, bounded buffers |
+| `agent_quota/providers/*.py` | `*Provider.swift`, `ProviderRegistry` (`Models.swift`) | One module per provider |
 | `agent_quota/constants.py` | `build_support.py` | Version and query budgets, read from the repository files |
 | `preview/claude-code/` | `claude_hook.py`, `hooks/` | Local `/accpy` preview plugin for Claude Code (see "Preview") |
 | `SYNCED_FROM` | – | Last `main` commit whose `Sources/` the port matches |
@@ -50,14 +52,14 @@ until the cutover; `Tests/test_parity.py` enforces that.
 | Part | State | Owner / notes |
 |---|---|---|
 | Report layout, languages, arguments | Ported, parity-tested | |
-| Models, sanitizer, failure classification | Ported, parity-tested | |
-| Foundation JSON decoding | Ported, parity-tested against `JSONDecoder` (`Tests/parity_json.swift`) | |
-| CLI discovery and child environment | Ported, parity-tested for Codex | System proxy through CFNetwork (ctypes) |
+| Models, sanitizer, failure classification, ISO 8601 | Ported, parity-tested | |
+| `JSONValue` decoding and escaping | Ported, parity-tested | |
+| CLI discovery, child environment, system proxy | Ported, parity-tested | |
+| `ProcessRunner` (one-shot and line sessions) | Ported, parity-tested through the providers | |
 | Codex (`app-server` JSON-RPC) | Ported, parity-tested | |
-| `runOneShot` (`ProcessRunner.swift`) | Not ported | Needed by Claude Code and Antigravity |
-| Claude Code | **Not ported**: placeholder prints "Not yet ported to Python" | Includes the model-call pause and the legacy Node shim |
-| Antigravity | **Not ported**: placeholder | |
-| MCP server (`--mcp`, `MCP.swift`) | **Not ported**: exits with status 2 | |
+| Claude Code (`/usage`, reset texts, time zones, pause after a model call, legacy Node shim) | Ported, parity-tested | |
+| Antigravity | Ported, parity-tested | |
+| MCP server (`--mcp`) | Ported, parity-tested | |
 | Hermes / Claude Code / installer switch | Not started | See "Cutover" |
 
 Claim a row before starting (write your name or branch in "Owner / notes" and commit), so two agents
@@ -74,6 +76,9 @@ to every row).
 | Swift | 0.04 s | 0.53 s | Build: 150–180 s with a cold module cache, about 13 s warm |
 | Python 3.9 (Command Line Tools) | 0.42 s | 0.76 s | Nothing |
 | Python 3.14 (shipped with Hermes) | 0.12 s | 0.42 s | Nothing |
+
+With the real CLIs (2026-12-19, v2.7.0, median of 3) a query takes 7.7 s in Swift and 7.9 s in Python 3.9:
+the CLIs dominate, the port adds about a quarter of a second.
 
 Most of the 3.9 start is imports (`python3 -X importtime`): `threading` with `functools` and
 `collections` about 0.1 s, `re` about 0.07 s, `ctypes` 0.02 s. `--version` and `--help` need none of them.
@@ -100,9 +105,20 @@ Most of the 3.9 start is imports (`python3 -X importtime`): `threading` with `fu
 ## Parity tests / 对比测试
 
 `Tests/test_parity.py` builds the Swift fixtures binary (`-D QUOTA_FIXTURES`) and runs it and the Python
-port on the same fake CLIs, comparing exit status, stdout, stderr and what the fake `codex` saw
-(arguments, working folder, environment as recorded by `sh`, and the requests as JSON). It also compares
-`fjson` with Foundation's `JSONDecoder` on a corpus of edge cases.
+port on the same fake CLIs, comparing exit status, stdout, stderr and what each fake CLI saw
+(arguments, working folder, environment as recorded by `sh`, and what it read on stdin).
+
+- `ProbeTests` builds `Tests/parity_probe.swift` with the Swift sources and runs it and
+  `Tests/parity_probe.py` on the corpora in `Tests/parity_corpus.py` (JSON, escaping, ISO 8601,
+  classification, sanitizer, languages, titles, each provider's parser, reset texts under several `TZ`,
+  proxy settings). Add a corpus item for every parser change.
+- `ParityTests` runs both builds end to end on scripted fake `codex`, `claude` and `agy` (`fake_cli.py`):
+  every layout, error paths, environments, MCP sessions.
+- `PythonRuntimeTests` reruns `Tests/test_runtime.py` against the port. `SyncTests` checks `SYNCED_FROM`.
+- Builds are cached in `$AGENT_QUOTA_SWIFT_CACHE/parity-<hash of the inputs>` under a file lock, so
+  several test processes share one build. Split a run with `-k` (for example `-k ProbeTests`,
+  `-k ParityTests.test_codex`, `-k ParityTests.test_claude`) and run a few at once; don't start many
+  processes before the cache exists, each would build both binaries.
 
 - Fixture mode is turned on only by the test launcher, which calls `cli.main(args, fixtures=True)`:
   CLIs are looked up next to the launcher and temporary folders are allowed, like the Swift build.
@@ -161,12 +177,21 @@ Probed with small Swift programs on macOS 27 (Swift 6, Command Line Tools). Copy
   collapses `//`. See `environment.py`.
 - Foundation starts children in their own process group but keeps the terminal. Python 3.11+ matches
   (`process_group=0`); 3.9 and 3.10 start a new session instead (no controlling terminal).
-- `JSONEncoder` escapes `/` and orders keys at random per process: compare requests as JSON.
-- `JSONDecoder` (all in `fjson.py`): trailing commas are allowed; more than 512 nested containers fail;
-  duplicate or canonically equivalent keys keep the first; strings and numbers are validated only when
-  read (an unused `"\q"` or `01` is fine); `Int` accepts `1.0`, `1e2` and truncates `12345678901234567.5`
-  but rejects `1.5` and `-9223372036854775808.0`; `Double` rejects overflow and nonzero underflow
-  (`1e400`, `1e-400`); a UTF-8 BOM is skipped.
+- `Process` launches `launchPath.standardizingPath`: `/private/var/x` runs as `/var/x` when that exists,
+  which is what a child sees as `$0` (`process._launch_path`).
+- `Date` stores seconds since 2001-01-01: every instant goes through `models.swift_date`
+  (`(t - 978307200) + 978307200`), and countdowns subtract both sides from the reference date first.
+  This changes the last bits of far dates (1969 and earlier).
+- `TimeZone(identifier:)` accepts `GMT`/`UTC` offsets (`GMT+8`, `UTC-03:30`, at most 18 hours), then ICU
+  canonical system IDs, case-sensitive (`Factory` yes, `Etc/Unknown` no, `UTC` becomes `GMT`).
+  `TimeZone(abbreviation:)` uses CoreFoundation's abbreviation dictionary (`BST` is `Asia/Dhaka`), then the
+  offset form. `TimeZone.current` tries `$TZ` as an abbreviation, then as an identifier, then
+  `/etc/localtime` (a leading `:` is not understood). See `tz.py`.
+- `Calendar(identifier: .gregorian)` is Julian before 1582-10-15 (only reached by reset texts that name
+  a far year).
+- `Double(String)` is `strtod` (hex floats, `inf`, `nan`, leading spaces rejected): `claude_code.swift_double`.
+- `String(decoding:as: UTF8.self)` replaces each invalid sequence with U+FFFD the way Swift does
+  (`errors='replace'` matches it on every corpus item).
 - Swift `String`: `==`, `Set` and `Dictionary` use canonical equivalence (`text.canonical`), `<` compares
   NFC scalars, `count` and `prefix` count grapheme clusters (ICU), `trimmingCharacters` works on scalars
   with Foundation's sets (Python's `strip()` also trims U+001C–U+001F).
@@ -192,13 +217,36 @@ Swift has none of these; each one broke a parity case before it was handled.
   `SDKROOT`, `CPATH`, `LIBRARY_PATH`, `MANPATH`, `__PYVENV_LAUNCHER__` and `__CF_USER_TEXT_ENCODING`.
   The CLI environment is a whitelist, so none of them reach a CLI; keep it that way.
 
-Known differences, accepted: `localizedStandardCompare` is approximated by a natural sort (only orders
-nvm/fnm folders); Swift's `hasPrefix` and `contains` compare grapheme clusters, Python's compare code points
-(only matters for paths or CLI messages with combining marks).
+Known differences, accepted:
+
+- Swift's `hasPrefix` and `contains` compare grapheme clusters, Python's compare code points (only
+  matters for paths or CLI messages with combining marks).
+- Unicode tables: NFC (`text.canonical`) and the letter test for Claude window names use Python's
+  `unicodedata` (Unicode 13.0 in 3.9); Swift uses newer tables. Only characters added since differ.
+  Grapheme clusters already go through ICU.
+- `TimeZone(identifier: "GMT+12:60")`: Swift accepts minutes above 59, the port does not.
+- Where Swift traps (see below), the port keeps going instead.
+
+## Swift bugs found while porting / 移植时发现的 Swift 问题
+
+Not fixed here (fixes belong on `main`). The port copies the observable behaviour, except where Swift crashes.
+
+- `JSONValue` accepts an unterminated top-level string that contains an escape (`"a\"b`). No caller can
+  reach it, since every caller expects an object.
+- `CodexProvider`: `Dictionary(uniqueKeysWithValues:)` traps on duplicate or canonically equal
+  `rateLimitsByLimitId` keys. The port keeps the last one.
+- `ClaudeCodeProvider.splitUsageLine` traps on `Int` overflow when 19 or more digits follow the colon.
+  The port treats the line as unreadable.
+- `runOneShot`: a child that closes stdout and stderr but keeps running is never stopped, because
+  `markLogicalCompletion` disables the timeout kill and `waitUntilExit` then waits forever. The port
+  copies this (`process.run_one_shot`); fix both together.
+- The shipping hook and `install.command` start Python 3.9 without `-X utf8`, so `LANG=zh_CN` (no codeset)
+  stops `/usr/bin/python3` before any code runs.
 
 ## Cutover / 切换
 
-1. All providers and MCP ported; parity green on CI and on the user's machine with real CLIs.
+1. All providers and MCP ported, parity green (done on 2026-12-19 against `main` 52a6de7); still to do:
+   CI, and the user's check with real CLIs through `/accpy`.
 2. On `main`: `run_cached` (Hermes and Claude Code) and the MCP/CLI installer get a switch, Swift by
    default; the Python port ships next to Swift for a release, used only when switched on.
 3. Then the default flips to Python, Swift stays one release as a fallback, then Swift is removed.

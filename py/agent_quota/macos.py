@@ -55,12 +55,14 @@ def _core_foundation():
 
 
 class Number:
-    """An NSNumber as Swift sees it: `boolValue` and `intValue` (Int32, C conversion)."""
-    __slots__ = ('bool_value', 'int_value')
+    """An NSNumber as Swift sees it: `boolValue`, `intValue` (Int, ObjC integerValue) and whether
+    it is a CFBoolean."""
+    __slots__ = ('bool_value', 'int_value', 'is_bool')
 
-    def __init__(self, bool_value, int_value):
+    def __init__(self, bool_value, int_value, is_bool=False):
         self.bool_value = bool_value
         self.int_value = int_value
+        self.is_bool = is_bool
 
 
 def _string(cf, ref):
@@ -77,23 +79,21 @@ def _convert(cf, ref):
         return _string(cf, ref)
     if kind == cf.CFBooleanGetTypeID():
         value = bool(cf.CFBooleanGetValue(ref))
-        return Number(value, int(value))
+        return Number(value, int(value), True)
     if kind == cf.CFNumberGetTypeID():
         if cf.CFNumberIsFloatType(ref):
             double = ctypes.c_double()
             cf.CFNumberGetValue(ref, _DOUBLE, ctypes.byref(double))
-            whole = int(double.value) if double.value == double.value and abs(double.value) < 2.0**63 else 0
-            return Number(double.value != 0, _int32(whole))
+            # (NSInteger)double on arm64: toward zero, saturating, NaN → 0.
+            value = double.value
+            whole = 0 if value != value else int(max(min(value, 2.0**63 - 1024), -2.0**63))
+            return Number(value != 0, whole)
         integer = ctypes.c_int64()
         cf.CFNumberGetValue(ref, _SINT64, ctypes.byref(integer))
-        return Number(integer.value != 0, _int32(integer.value))
+        return Number(integer.value != 0, integer.value)
     if kind == cf.CFArrayGetTypeID():
         return [_convert(cf, cf.CFArrayGetValueAtIndex(ref, i)) for i in range(cf.CFArrayGetCount(ref))]
     return object()
-
-
-def _int32(value):
-    return (value + 2**31) % 2**32 - 2**31
 
 
 def preferred_languages():

@@ -33,6 +33,12 @@ def canonical(text):
     return text if text.isascii() else unicodedata.normalize('NFC', text)
 
 
+def swift_lower(text):
+    """String.lowercased(): full case mapping per scalar. Python's lower() also applies the
+    final-sigma rule, which depends on context; Swift never does."""
+    return text.lower() if '\u03a3' not in text else ''.join(character.lower() for character in text)
+
+
 # Grapheme clusters through ICU's character break iterator.
 _icu = None
 
@@ -111,17 +117,24 @@ def grapheme_prefix(text, count):
 
 
 # Sanitizer (Models.swift).
-_CSI = re.compile('\x1b\\[[0-?]*[ -/]*[@-~]')
-_OSC = re.compile('\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)')
+_CSI = re.compile('\\[[0-?]*[ -/]*[@-~]')
+_OSC = re.compile('\\][^\x07\x1b]*(?:\x07|\x1b\\\\)')
 _SPACE_SCALARS = frozenset('\u0020\t\n\r\u2028\u2029')
 
 
 def strip_ansi(text):
+    """One left-to-right pass: a complete CSI or OSC sequence goes, any other ESC goes alone."""
     if '\x1b' not in text:
         return text
-    text = _CSI.sub('', text)
-    text = _OSC.sub('', text)
-    return text.replace('\x1b', '')
+    out, i = [], 0
+    while True:
+        j = text.find('\x1b', i)
+        if j < 0:
+            out.append(text[i:])
+            return ''.join(out)
+        out.append(text[i:j])
+        match = _CSI.match(text, j + 1) or _OSC.match(text, j + 1)
+        i = match.end() if match else j + 1
 
 
 def _forbidden(value):
