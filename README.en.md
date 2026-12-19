@@ -68,7 +68,7 @@ hermes plugins install kooleelee/agent-quota --enable
 ```
 
 - Then send **`/acc`**. A running gateway loads the plugin at once; if a terminal session that was already open lacks `/acc`, start a new one. If the install output asks for a gateway restart, the admin can restart when idle. Never interrupt active work.
-- After an install or update, the plugin compiles the program in the background, usually in 10–20 seconds; the first build in a Hermes profile also fills a Swift module cache and takes about 2–3 minutes. An `/acc` sent before it finishes waits up to 30 seconds, then replies that it is still compiling; send it again a little later. Later runs only query. Hermes updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`.
+- After an install or update, the plugin compiles the program in the background, usually in 30–60 seconds; the first build in a Hermes profile also fills a Swift module cache and takes about 2–3 minutes. An `/acc` sent before it finishes waits up to 30 seconds, then replies that it is still compiling; send it again a little later. Later runs only query. Hermes updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`.
 - For WhatsApp or Telegram, use the Mac and profile running the gateway.
 - A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration.
 - Agent Quota is also listed in the Hermes plugin catalog, but catalog versions update only after review and may lag behind; prefer the command above.
@@ -83,7 +83,7 @@ claude plugin install agent-quota@agent-quota
 ```
 
 - Or type `/plugin install agent-quota --marketplace kooleelee/agent-quota` in Claude Code. The default scope is user-wide; add `--scope project` or `--scope local` for one project.
-- Start a new session and send **`/acc`**. The first session after an install or update starts compiling the program in the background, usually for 10–20 seconds; the first installation also fills a Swift module cache and takes about 2–3 minutes. If you send `/acc` before it finishes, Claude Code shows a progress message saying it may be compiling; later runs only query. The binary is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
+- Start a new session and send **`/acc`**. The first session after an install or update starts compiling the program in the background, usually for 30–60 seconds; the first installation also fills a Swift module cache and takes about 2–3 minutes. If you send `/acc` before it finishes, Claude Code shows a progress message saying it may be compiling; later runs only query. The binary is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
 - Options: `/acc zh` or `/acc en` for language, `/acc monospace` or `/acc chat` for layout. The terminal defaults to monospace; the desktop app and IDEs default to chat.
 - Claude Code marks the report as a blocked prompt: the desktop app shows it in a hook warning card, and the terminal prints `UserPromptExpansion operation blocked by hook:` above it. It means the local hook handled the command and nothing reached the model.
 - The plugin and the `acc` MCP server are independent; keep the MCP server if you want the model to query quota during a conversation.
@@ -100,7 +100,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. It says when it starts compiling. A build usually takes 10–20 seconds; the first build for each target also fills a Swift module cache and takes about 2–3 minutes. It puts the executable at `~/.local/share/agent-quota/<target>/2.7.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. It says when it starts compiling. A build usually takes 30–60 seconds; the first build for each target also fills a Swift module cache and takes about 2–3 minutes. It puts the executable at `~/.local/share/agent-quota/<target>/2.7.0/agent-quota`. It does not edit client settings.
 - Select exactly one target. The installer refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -148,7 +148,7 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 ### Privacy and isolation
 
 - Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access.
-- Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (`defaults read -g AppleLanguages`).
+- Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (CoreFoundation `CFLocaleCopyPreferredLanguages` / `Locale.preferredLanguages`).
 - Each vendor CLI receives only home, user, temporary-directory, locale, proxy and XDG directory variables, and a rebuilt `PATH` of checked system and tool directories instead of the inherited one. `CODEX_HOME` goes only to Codex and `CLAUDE_CONFIG_DIR` only to Claude Code; API keys are never passed. Hermes and the Claude Code plugin also start the program with only these variables.
 - Without proxy variables, the HTTP/HTTPS proxies and exceptions from macOS network settings are passed to the CLIs. Proxy credentials, SOCKS and automatic proxy configuration (PAC) are not read.
 - **Custom configuration:** for `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use an absolute, non-temporary directory you own with trusted parents and no group or other write access. An unsafe override stops that provider and names the variable in the report rather than switching accounts. Use `agy login` to sign in to Antigravity.
@@ -173,7 +173,7 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 
 The repository directory is `agent-quota`. Swift sources live in `Sources/`, with the entry point `AgentQuota` in `Sources/AgentQuota.swift`; tests live in `Tests/`. The root holds only the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
-The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, the Claude Code hook, CLI and MCP. It skips the optional Python SDK test by default.
+The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, the Claude Code hook, CLI, MCP, and deterministic property-based tests for historical fixes and invariants (`Tests/PropertyTests.swift`, `Tests/test_properties.py`). It skips the optional Python SDK test by default.
 
 Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples and `.claude-plugin/plugin.json`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
 

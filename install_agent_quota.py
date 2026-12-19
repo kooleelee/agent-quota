@@ -61,7 +61,7 @@ def check_conflicts(binary):
 def build_binary(binary):
     with tempfile.TemporaryDirectory(dir=binary.parent, prefix='.build-') as stage:
         target = Path(stage) / 'agent-quota'
-        print('Compiling: 10–20 seconds, 2–3 minutes the first time… / 正在编译：通常十几秒，首次约 2–3 分钟……', file=sys.stderr, flush=True)
+        print('Compiling: 30–60 seconds, 2–3 minutes the first time… / 正在编译：通常约 30–60 秒，首次约 2–3 分钟……', file=sys.stderr, flush=True)
         build['compile_swift'](target, binary.parent.parent, timeout=build['PREBUILD_TIMEOUT']); check_conflicts(binary); os.link(target, binary)
 
 

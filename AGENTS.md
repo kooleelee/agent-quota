@@ -20,7 +20,7 @@ Check `hermes plugins list` and `hermes config get quick_commands.acc`.
 | old plugin `hermes-acc` (the new plugin stays inactive beside it) | Stop and ask before removing it. |
 | `/acc` that is not Agent Quota (`Not an Agent Quota program`) | Stop and ask. |
 
-Ask the user to send `/acc`. A plugin install or update starts compiling in the background at once: usually 10–20 seconds, or 2–3 minutes for the first build in a profile. An `/acc` sent earlier waits up to 30 seconds, then replies that it is still compiling; ask the user to send it again a minute later. A new plugin loads into the running gateway without a restart; a terminal session that was already open needs a new session. If the install output asks for `hermes gateway restart`, pass that on and let the user restart when idle. An updated program takes effect at once. Plugins then update themselves daily (`hermes plugins auto-update`).
+Ask the user to send `/acc`. A plugin install or update starts compiling in the background at once: usually 30–60 seconds, or 2–3 minutes for the first build in a profile. An `/acc` sent earlier waits up to 30 seconds, then replies that it is still compiling; ask the user to send it again a minute later. A new plugin loads into the running gateway without a restart; a terminal session that was already open needs a new session. If the install output asks for `hermes gateway restart`, pass that on and let the user restart when idle. An updated program takes effect at once. Plugins then update themselves daily (`hermes plugins auto-update`).
 
 ## Claude Code
 
