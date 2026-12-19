@@ -19,7 +19,10 @@ build_spec.loader.exec_module(build)
 
 class StubRuntime:
     def __init__(self, language='en', report='report'):
-        self.language, self.report, self.calls, self.environ = language, report, [], None
+        self.language, self.report, self.calls, self.environ, self.prebuilt = language, report, [], None, []
+
+    def prebuild(self, cache):
+        self.prebuilt.append(cache)
 
     def _language(self, preference, environ=None):
         self.environ = environ
@@ -117,6 +120,27 @@ class HookTests(unittest.TestCase):
             hook.main()
         self.assertEqual(seen, ['/plugin-data'])
 
+    def test_session_start_prebuilds_silently(self):
+        runtime = StubRuntime()
+        start = {'hook_event_name': 'SessionStart', 'source': 'startup'}
+        for item, data in ((start, '/data'), (start, 'relative'), (start, ''), (event(), '/data')):
+            hook.prebuild(item, data, runtime)
+        self.assertEqual(runtime.prebuilt, [Path('/data/cache')])
+        self.assertEqual(hook.answer(start, '/data', {}, runtime), '')
+        self.assertEqual(runtime.calls, [])
+        # SessionStart output would reach Claude's context: print nothing, even on failure.
+        result = self.run_script(json.dumps(start), 'relative')
+        self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
+        from unittest.mock import patch
+        import contextlib
+        import io
+        printed = io.StringIO()
+        with patch.object(hook, 'prebuild', side_effect=RuntimeError()), \
+                patch.object(sys, 'argv', ['claude_hook.py', '/data']), \
+                patch.object(sys, 'stdin', io.StringIO(json.dumps(start))), contextlib.redirect_stdout(printed):
+            hook.main()
+        self.assertEqual(printed.getvalue(), '')
+
     def test_script_ignores_bad_input(self):
         for stdin in ('', 'not json', json.dumps(event('other'))):
             result = self.run_script(stdin, '/data')
@@ -138,7 +162,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_hook_cannot_fall_through_to_the_model(self):
         entries = self.load('hooks', 'hooks.json')['hooks']
-        self.assertEqual(list(entries), ['UserPromptExpansion'])
+        self.assertEqual(set(entries), {'UserPromptExpansion', 'SessionStart'})
         (entry,) = entries['UserPromptExpansion']
         self.assertEqual(set(entry['matcher'].split('|')), set(hook.COMMANDS))
         (command,) = entry['hooks']
@@ -146,6 +170,16 @@ class ManifestTests(unittest.TestCase):
         self.assertGreaterEqual(command['timeout'], build.BUILD_TIMEOUT + build.QUERY_TIMEOUT + 5)
         self.assertIn('/usr/bin/python3 -I -B', command['command'])
         self.assertIn('${CLAUDE_PLUGIN_ROOT}/claude_hook.py', command['command'])
+        # Shown while the hook runs: one line, at most 80 characters.
+        self.assertLessEqual(len(command['statusMessage']), 80)
+        self.assertNotIn('\n', command['statusMessage'])
+        # A new session only starts a detached build and must never delay or block the session.
+        (start,) = entries['SessionStart']
+        self.assertEqual(set(start['matcher'].split('|')), {'startup', 'resume'})
+        (prebuild,) = start['hooks']
+        self.assertEqual(prebuild['command'], command['command'])
+        self.assertLessEqual(prebuild['timeout'], 30)
+        self.assertNotIn('onFailure', prebuild)
 
     def test_skill_is_user_only(self):
         text = (ROOT/'skills'/'acc'/'SKILL.md').read_text(encoding='utf-8')

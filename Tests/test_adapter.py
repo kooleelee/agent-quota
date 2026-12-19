@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('quota_adapter', ROOT/'__init__.py')
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
+REAL_PREBUILD = adapter.prebuild
 
 
 @unittest.skipUnless(os.name == 'posix', 'uses POSIX file permissions and flock')
@@ -24,7 +25,9 @@ class AdapterTests(unittest.TestCase):
         self.cache.mkdir(parents=True,mode=0o700)
         modules = {'hermes_cli.config': SimpleNamespace(load_config=lambda: {'display':{'language':'en'}}),
                    'hermes_constants': SimpleNamespace(get_hermes_home=lambda: self.folder)}
-        for override in (patch.dict(sys.modules, modules), patch.object(sys,'platform','darwin')):
+        # Never start a real detached build: the tests below call prebuild itself where needed.
+        for override in (patch.dict(sys.modules, modules), patch.object(sys,'platform','darwin'),
+                         patch.object(adapter, 'prebuild', return_value=None)):
             override.start()
             self.addCleanup(override.stop)
 
@@ -52,7 +55,7 @@ class AdapterTests(unittest.TestCase):
                  patch.object(adapter.subprocess,'run',side_effect=OSError()) as proc:
                 error = adapter.quota()
                 self.assertEqual('无法' in error, expected=='zh',preference)
-                self.assertEqual(proc.call_args.kwargs['timeout'],150)
+                self.assertEqual(proc.call_args.kwargs['timeout'],240)
                 def compile_or_run(args, **kwargs):
                     if args[0] == '/usr/bin/xcrun':
                         args[-1].touch(mode=0o700)
@@ -126,6 +129,77 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(link.is_symlink() and other.exists() and old.exists())
         for i in (0,1):
             self.assertFalse((self.cache/(str(i)*64)).exists())
+
+    def test_build_only(self):
+        # The detached prebuild compiles with the longer budget and runs nothing.
+        with patch.object(adapter.subprocess, 'run', side_effect=self.compiler) as proc:
+            self.assertFalse(adapter.is_built(self.cache))
+            self.assertEqual(adapter.run_cached(self.cache, None, chinese=False, build_timeout=600), '')
+            self.assertEqual([call.args[0][0] for call in proc.call_args_list], ['/usr/bin/xcrun'])
+            self.assertEqual(proc.call_args.kwargs['timeout'], 600)
+            self.assertIn('-wmo', proc.call_args.args[0])
+            self.assertTrue(adapter.is_built(self.cache))
+            self.assertEqual(adapter.run_cached(self.cache, None, chinese=False), '')
+            self.assertEqual(proc.call_count, 1)
+
+    def test_prebuild_starts_one_detached_build(self):
+        with patch.object(adapter.subprocess, 'Popen') as popen, patch.object(adapter.threading, 'Thread') as thread:
+            self.assertIs(REAL_PREBUILD(self.cache), popen.return_value)
+            command, options = popen.call_args.args[0], popen.call_args.kwargs
+            self.assertEqual(command[:3], [sys.executable, '-I', '-B'])
+            self.assertEqual(command[-2:], ['--prebuild', str(self.cache)])
+            self.assertTrue(options['start_new_session'])
+            for stream in ('stdin', 'stdout', 'stderr'):
+                self.assertIs(options[stream], adapter.subprocess.DEVNULL)
+            thread.return_value.start.assert_called_once()
+        with patch.object(adapter.subprocess, 'run', side_effect=self.compiler):
+            adapter.run_cached(self.cache, None, chinese=False)
+        with patch.object(adapter.subprocess, 'Popen') as popen:
+            self.assertIsNone(REAL_PREBUILD(self.cache))
+            popen.assert_not_called()
+
+    def test_prebuild_entry_point(self):
+        import runpy
+        with patch.object(sys, 'argv', ['__init__.py', '--prebuild', str(self.cache)]), \
+             patch.object(adapter.subprocess, 'run', side_effect=self.compiler) as proc:
+            runpy.run_path(str(ROOT/'__init__.py'), run_name='__main__')
+        self.assertEqual([call.args[0][0] for call in proc.call_args_list], ['/usr/bin/xcrun'])
+        self.assertEqual(proc.call_args.kwargs['timeout'], 600)
+        self.assertTrue(adapter.is_built(self.cache))
+
+    def test_slow_build_answers_while_it_continues(self):
+        running = SimpleNamespace(poll=lambda: None)
+        with patch.object(adapter, 'prebuild', return_value=running) as prebuild, \
+             patch.object(adapter, '_BUILD_WAIT', 0.3), patch.object(adapter.subprocess, 'run') as proc:
+            for lang, message in [('zh', '正在编译'), ('en', 'compiling')]:
+                with patch.object(sys.modules['hermes_cli.config'], 'load_config',
+                                  return_value={'display': {'language': lang}}):
+                    self.assertIn(message, adapter.quota())
+            prebuild.assert_called_with(self.cache)
+            proc.assert_not_called()
+
+    def test_finished_or_failed_build_goes_on_to_query(self):
+        # A build that ended, built or not, hands over to run_cached, which reports any error.
+        for process in (SimpleNamespace(poll=lambda: 0), SimpleNamespace(poll=lambda: 1), None):
+            with patch.object(adapter, 'prebuild', return_value=process), \
+                 patch.object(adapter.subprocess, 'run', side_effect=self.compiler):
+                self.assertEqual(adapter.quota(), 'ok')
+
+    def test_register_prebuilds_except_in_the_install_check(self):
+        commands = []
+        def context(plugin_id):
+            return SimpleNamespace(plugin_id=plugin_id,
+                                   register_command=lambda name, handler, description='': commands.append(name))
+        with patch.object(adapter, 'prebuild') as prebuild:
+            adapter.register(context('hermes_validate_probe_plugin'))
+            prebuild.assert_not_called()
+            adapter.register(context('agent-quota'))
+            prebuild.assert_called_once_with(self.cache)
+        self.assertEqual(commands, ['acc', 'acc'])
+        # Hermes' install check names its stand-in context this way.
+        hermes = Path('/Applications/Hermes Agent.app/Contents/Resources/agent-payload/hermes-agent/hermes_cli/plugin_validate.py')
+        if hermes.exists():
+            self.assertIn(f'plugin_id = "{adapter._VALIDATE_PROBE}"', hermes.read_text())
 
     def test_build_helper_is_private_and_uses_current_source(self):
         import py_compile

@@ -32,7 +32,7 @@ async def check():
                 assert not result.model_dump(by_alias=True).get('isError')
                 text = result.content[0].text
                 assert all(s in text for s in ('Codex', 'Claude Code', 'Antigravity'))
-                assert '\u2800' not in text and '```' not in text and 'GMT' not in text
+                assert ('\u2800' not in text or params['layout'] == 'chat') and '```' not in text and 'GMT' not in text
                 header = text.splitlines()[0]
                 rows = [line for line in text.splitlines() if '% · ' in line]
                 assert rows, 'No quota rows returned'
@@ -44,7 +44,7 @@ async def check():
                     assert all(line.index('%') == 13 + width and line.index('·') == 15 + width for line in rows)
                     assert all(not c.isspace() or c in ' \n' for c in text)
                 else:
-                    assert header.split() == ['剩余额度', '距重置'] and '\u00a0' in header
+                    assert header.replace('\u2800', ' ').split() == ['剩余额度', '距重置'] and '\u2800' in header and '  ' not in text
                 print('OK: acc_usage', params['language'], params['layout'])
 
 if __name__ == '__main__':

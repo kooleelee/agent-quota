@@ -17,7 +17,11 @@ VERSION = _fields[0].strip()
 SWIFT = ROOT/'Sources'
 COMMON = sorted((SWIFT/'Core').glob('*.swift')) + [SWIFT/'Format.swift']
 SOURCES = COMMON + [SWIFT/'MCP.swift', SWIFT/'AgentQuota.swift']
-BUILD_TIMEOUT = 150
+# A first build also fills an empty Swift module cache: 2–3 minutes on a recent Mac, 10–20 seconds after.
+# The Claude Code hook allows 300 seconds for a build and a query.
+BUILD_TIMEOUT = 240
+# The detached build right after an install or update, and an attended installer run.
+PREBUILD_TIMEOUT = 600
 CODEX_SECONDS = 20
 CLAUDE_SECONDS = 20
 AUTH_SECONDS = 4
@@ -58,7 +62,7 @@ def module_cache(cache_root, *, create=False):
     return modules
 
 
-def compile_swift(target, cache_root, *, mode='cli', capture_output=False):
+def compile_swift(target, cache_root, *, mode='cli', capture_output=False, timeout=BUILD_TIMEOUT):
     """Call only with a validated client directory or a private test directory."""
     if mode not in ('cli', 'fixtures', 'unit'):
         raise ValueError('Unknown Swift build mode')
@@ -68,9 +72,10 @@ def compile_swift(target, cache_root, *, mode='cli', capture_output=False):
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
         env = {'PATH':'/usr/bin:/bin', 'HOME':str(Path.home()), 'TMPDIR':stage,
                'CLANG_MODULE_CACHE_PATH':str(modules)}
-        subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-module-cache-path', modules,
+        # One whole-module job: about twice as fast as per-file jobs for these few sources.
+        subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-wmo', '-module-cache-path', modules,
                         *flags, *sources, generate_version(stage), '-o', target],
-                       check=True, capture_output=capture_output, cwd=ROOT, env=env, timeout=BUILD_TIMEOUT)
+                       check=True, capture_output=capture_output, cwd=ROOT, env=env, timeout=timeout)
     target.chmod(0o700)
 
 

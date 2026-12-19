@@ -35,22 +35,27 @@ enum QuotaLayout: String, CaseIterable, Sendable {
     case chat, monospace
 }
 
-// Terminals and code blocks use one space per cell. In chat, two nonbreaking spaces
-// approximate a digit and survive whitespace collapsing in the desktop view.
+// Terminals use one space per cell. Chat text may be proportional (Telegram, WhatsApp, the
+// Claude desktop app) or monospace without double-width CJK (the Hermes apps' command card),
+// and Hermes turns every Unicode space into an ASCII space for WhatsApp. A braille blank comes
+// from the same font as the bar in all of them and is about one digit wide. docs/layout.md has
+// the measurements and the rejected alternatives: read it before changing these characters.
 private func padding(_ count: Int, terminal: Bool) -> String {
-    String(repeating: terminal ? " " : "\u{00a0}\u{00a0}", count: count)
+    let cell: String = terminal ? " " : "\u{2800}"
+    return String(repeating: cell, count: count)
 }
 
 func quotaHeading(english: Bool, terminal: Bool = false, periodWidth: Int = 2) -> String {
-    // With a two-cell period the terminal reset field starts at column 20. In proportional
-    // text compensate for the different widths of the two localized labels.
+    // With a two-cell period the terminal reset field starts at column 20. Chat text has no
+    // cells, so the gap mirrors a row: a braille blank per bar cell and a no-break space per
+    // separator (as wide as an ASCII space in proportional fonts, so WhatsApp keeps the width).
+    // The longer English label needs two fewer spaces. AgentQuotaTests.swift measures the drift.
     let gap: String
     if terminal {
         gap = padding(english ? 10 : 11, terminal: true)
     } else {
-        gap = padding(english ? 6 : 7, terminal: false)
-            + String(repeating: "\u{2005}", count: english ? 3 : 4)
-            + String(repeating: "\u{2004}", count: 6)
+        let space: String = "\u{00a0}"
+        gap = String(repeating: space, count: english ? 2 : 4) + padding(8, terminal: false)
     }
     let space = gap + padding(max(0, periodWidth - 2), terminal: terminal)
     return english ? "Remaining" + space + "Resets in" : "剩余额度" + space + "距重置"

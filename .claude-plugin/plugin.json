@@ -1,6 +1,6 @@
 {
   "name": "agent-quota",
-  "version": "2.5.6",
+  "version": "2.6.0",
   "description": "Agent Quota · /acc shows remaining Codex, Claude Code and Antigravity (Gemini) quota and reset times on macOS. A local hook answers it, so no model call or token use.",
   "author": {"name": "koolee", "url": "https://github.com/kooleelee"},
   "homepage": "https://github.com/kooleelee/agent-quota",

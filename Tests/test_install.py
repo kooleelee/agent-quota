@@ -35,7 +35,7 @@ class InstallTests(unittest.TestCase):
         env = dict(HOME=str(self.home), HERMES_HOME=str(self.home/'.hermes'),
                    PATH=str(self.home)+':/usr/bin:/bin',TMPDIR=tempfile.gettempdir())
         return subprocess.run(['/bin/bash',str(ROOT/'install.command'),*args],env=env,
-                              capture_output=True,text=True,timeout=180)
+                              capture_output=True,text=True,timeout=700)  # Above PREBUILD_TIMEOUT: a cold build
 
     def test_release_metadata(self):
         self.assertIn('version: '+VERSION,(ROOT/'plugin.yaml').read_text().splitlines())

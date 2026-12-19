@@ -231,7 +231,7 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
             self.assertEqual((p.returncode, p.stdout), (2,''),args)
             self.assertIn('agent-quota',p.stderr)
         self.assertEqual(self.log.read_text(),'')
-        self.assertIn('\u00a0', self.invoke('en').stdout)
+        self.assertIn('Remaining\u00a0\u00a0\u2800', self.invoke('en').stdout)
         self.assertIn('剩余额度', self.invoke('zh','--layout','chat').stdout)
         self.assertIn('Remaining          Resets in', self.invoke('--layout','monospace').stdout)
         # --layout may come first, as with the Claude Code /acc options.
@@ -366,8 +366,10 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
                    for w in (' 14d ', '\tWEEKLY ', ' Daily\n', ' 5h ')]
         self.fixture('agy', json.dumps({'command':{'data':{'groups':[{'name':'Gemini','buckets':buckets}]}}}))
         section = self.invoke('en').stdout.split('Antigravity (Gemini)')[-1]
-        rows = [line.split()[0] for line in section.splitlines() if '% · ' in line]
-        self.assertEqual(rows, ['𝟻𝚑', '𝟷𝚍', '𝟽𝚍', '𝟷𝟺𝚍'])
+        lines = [line for line in section.splitlines() if '% · ' in line]
+        # Chat output pads shorter periods with braille blanks, which are not whitespace.
+        self.assertEqual([line.replace('\u2800', ' ').split()[0] for line in lines], ['𝟻𝚑', '𝟷𝚍', '𝟽𝚍', '𝟷𝟺𝚍'])
+        self.assertEqual({line.index('⣿') for line in lines}, {4}, lines)
 
     def test_fixtures_never_fall_back_to_path(self):
         decoys = self.folder/'decoys'

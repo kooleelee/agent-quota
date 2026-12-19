@@ -128,17 +128,19 @@ import CoreText
         }
     }
     print("OK: monospace 0...100%, both windows: percent column 16, reset column 20")
+    // Braille blanks pad like spaces but are not whitespace, so no client trims or rewrites them.
+    func normalized(_ text: String) -> String {
+        text.split { $0.isWhitespace || $0 == "\u{2800}" }.joined(separator: " ")
+    }
     for english in [false, true] {
-        let title = quotaHeading(english: english)
-        let words = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard words == (english ? "Remaining Resets in" : "剩余额度 距重置"), !title.contains("\u{2800}") else {
-            print("FAIL: header must use whitespace only between labels:",title); exit(1)
+        let words = normalized(quotaHeading(english: english))
+        guard words == (english ? "Remaining Resets in" : "剩余额度 距重置") else {
+            print("FAIL: header must use blanks only between labels:",words); exit(1)
         }
     }
-    func normalized(_ row: String) -> String { row.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
     guard normalized(rows[0]) == "𝟻𝚑 ⣀⣀⣀⣀⣀⣀⣀⣀ 𝟶% · 𝟶𝟸𝚑 𝟹𝟺𝚖",
           normalized(render(window(83,true,.unknown))) == "𝟽𝚍 ⣿⣿⣿⣿⣿⣿⣶⣀ 𝟾𝟹% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗",
-          rows.allSatisfy({ !$0.contains("—") && $0.contains("% · ") && !$0.contains("\u{2800}") })
+          rows.allSatisfy({ !$0.contains("—") && $0.contains("% · ") })
     else { print("FAIL: expected clean quota and short reset time:",rows[0], rows[2]); exit(1) }
     // Rows are language-neutral: every reset state uses the monospace alphabet.
     precondition(render(window(100,true)).hasSuffix("𝟷𝟶𝟶% · 𝟶𝟸𝚍 𝟶𝟹𝚑"))
@@ -146,12 +148,24 @@ import CoreText
     precondition(render(window(30,false,.unknown)).hasSuffix("𝟹𝟶% · 𝚄𝚗𝚔𝚗𝚘𝚠𝚗"))
     precondition(render(window(0,false,.scheduled(now.addingTimeInterval(35)))).hasSuffix("𝟶% · 𝟶𝟶𝚑 𝟶𝟷𝚖"))
     precondition(rows.last!.hasSuffix("% · 𝙽𝚘𝚠"))
-    for font in [NSFont.systemFont(ofSize:16),NSFont(name:"Helvetica Neue",size:16)!,NSFont(name:"Arial",size:16)!,NSFont(name:"PingFang SC",size:16)!,NSFont(name:"Menlo",size:16)!] {
+    // Chat text: proportional fonts; monospace card fonts (the Hermes apps' command card), where
+    // Chinese is one em wide, not two cells; and WhatsApp, where Hermes turns every Unicode space
+    // into an ASCII space. Menlo appears as a card font and as a terminal.
+    let system = NSFont.systemFont(ofSize:16), menlo = NSFont(name:"Menlo",size:16)!
+    let fonts = [system,NSFont(name:"Helvetica Neue",size:16)!,NSFont(name:"Arial",size:16)!,
+                 NSFont.monospacedSystemFont(ofSize:16, weight:.regular),menlo]
+    let cases: [(NSFont, Bool, Bool)] = fonts.map { ($0, false, false) } + [(system, false, true), (menlo, true, false)]
+    for (font, terminal, whatsapp) in cases {
+        let surface = terminal ? "terminal" : whatsapp ? "WhatsApp" : "chat"
+        func shown(_ text: String) -> String {
+            // gateway/platforms/whatsapp_common.py: _OUTBOUND_ODD_SPACE_RE, one UTF-16 unit each.
+            whatsapp ? text.replacingOccurrences(of: "[\u{00a0}\u{1680}\u{180e}\u{2000}-\u{200a}\u{202f}\u{205f}\u{3000}]",
+                                                 with: " ", options: .regularExpression) : text
+        }
         func x(_ row: String, _ column: Int) -> CGFloat {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string:row,attributes:[.font:font]))
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string:shown(row),attributes:[.font:font]))
             return CTLineGetOffsetForStringIndex(line, row.prefix(column).utf16.count, nil)
         }
-        let terminal = font.fontName.contains("Menlo")
         let samples = terminal ? (0...100).map { render(window($0,false), terminal:true) } : rows
         func resetX(_ row: String) -> CGFloat { x(row,row.prefix { $0 != "·" }.count + 2) }
         let times = samples.map(resetX)
@@ -164,13 +178,16 @@ import CoreText
                 let cells = title.prefix(start).reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
                 precondition(samples.allSatisfy { $0.prefix { $0 != "·" }.count + 2 == cells })
             } else {
-                let drift = times.map { abs(x(title,start) - $0) }.max()!
-                print(font.fontName,"header drift",drift)
+                // HTML collapses runs of ASCII spaces; chat spacing must not rely on them.
+                precondition(!title.contains("  ") && samples.allSatisfy { !$0.contains("  ") })
+                // Against the average row: one- and two-digit rows sit slightly right of 100% rows.
+                let drift = abs(x(title,start) - times.reduce(0,+) / CGFloat(times.count))
+                print(font.fontName,surface,"header drift",drift)
                 guard drift < 5 else { print("FAIL: header drift",font.fontName,drift);exit(1) }
             }
         }
         let drift = times.max()! - times.min()!
-        print(font.fontName,"reset drift",drift)
+        print(font.fontName,surface,"reset drift",drift)
         guard bars.max()! - bars.min()! < 0.1, drift < 3 else { print("FAIL: column drift"); exit(1) }
     }
  }

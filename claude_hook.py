@@ -45,6 +45,13 @@ def block(text):
                                               'suppressOriginalPrompt': True}}, ensure_ascii=False)
 
 
+def prebuild(event, data, runtime=None):
+    """SessionStart: compile this version in the background, so the first /acc after an install or
+    update does not wait. Prints nothing, since SessionStart output would reach Claude's context."""
+    if isinstance(event, dict) and event.get('hook_event_name') == 'SessionStart' and data and os.path.isabs(data):
+        (runtime or load_runtime()).prebuild(Path(data) / 'cache')
+
+
 def answer(event, data, environ, runtime=None):
     """Return the hook's stdout, or '' to leave an unrelated command alone."""
     if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptExpansion' \
@@ -72,6 +79,12 @@ def main():
         event = None
     # The hook passes ${CLAUDE_PLUGIN_DATA}; an empty expansion falls back to the variable itself.
     data = (sys.argv[1] if len(sys.argv) > 1 else '') or os.environ.get('CLAUDE_PLUGIN_DATA', '')
+    if isinstance(event, dict) and event.get('hook_event_name') == 'SessionStart':
+        try:
+            prebuild(event, data)
+        except Exception:
+            pass  # A missed prebuild only means the first /acc compiles.
+        return
     try:
         output = answer(event, data, os.environ)
     except Exception:
