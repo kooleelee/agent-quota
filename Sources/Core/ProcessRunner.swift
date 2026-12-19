@@ -2,475 +2,149 @@ import Foundation
 import Darwin
 import os
 
-enum ProcessRunnerError: Error, Sendable {
-    case launchFailed
-    case timeout
-    case cancelled
-    case outputLimitExceeded
-}
+enum ProcessRunnerError: Error, Sendable { case launchFailed, timeout, cancelled, outputLimitExceeded }
+enum UptimeClock { static func now() -> TimeInterval { TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 } }
+struct ProcessResult: Sendable { let exitCode: Int32, stdout: Data, stderr: Data, stderrTruncated: Bool; init(exitCode: Int32, stdout: Data, stderr: Data, stderrTruncated: Bool = false) { self.exitCode = exitCode; self.stdout = stdout; self.stderr = stderr; self.stderrTruncated = stderrTruncated }; var safeStderrText: String { BoundedDataBuffer.safeUTF8Text(from: stderr, truncated: stderrTruncated) } }
 
-/// Seconds on the system uptime clock, which stops while the Mac sleeps. Run deadlines measured with it match
-/// the `DispatchTime`-based timeout timers, so a run spanning a long sleep is not killed as "timed out" right after wake
-/// (wall-clock `Date` would count the sleep).
-enum UptimeClock {
-    static func now() -> TimeInterval {
-        TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
-    }
-}
-
-struct ProcessResult: Sendable {
-    let exitCode: Int32
-    let stdout: Data
-    let stderr: Data
-    let stderrTruncated: Bool
-
-    init(exitCode: Int32, stdout: Data, stderr: Data, stderrTruncated: Bool = false) {
-        self.exitCode = exitCode
-        self.stdout = stdout
-        self.stderr = stderr
-        self.stderrTruncated = stderrTruncated
-    }
-
-    /// Decodes `stderr`, dropping any cut-off trailing token when the 16 KB stderr cap truncated the stream
-    /// to avoid classifying a partial token.
-    var safeStderrText: String {
-        BoundedDataBuffer.safeUTF8Text(from: stderr, truncated: stderrTruncated)
-    }
-}
-
-/// Thread-safe bounded byte accumulator backed by OSAllocatedUnfairLock (macOS 13+).
 final class BoundedDataBuffer: Sendable {
-    private struct State {
-        var data = Data()
-        var exceeded = false
-    }
-
-    private let maxBytes: Int
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    init(maxBytes: Int) {
-        self.maxBytes = maxBytes
-    }
-
-    /// Appends up to `maxBytes` from a byte slice. Returns `true` if the limit was exceeded.
-    @discardableResult
-    func append(_ slice: ArraySlice<UInt8>) -> Bool {
+    private let maxBytes: Int, state = OSAllocatedUnfairLock(initialState: (data: Data(), exceeded: false))
+    init(maxBytes: Int) { self.maxBytes = maxBytes }
+    @discardableResult func append(_ slice: ArraySlice<UInt8>) -> Bool {
         guard !slice.isEmpty else { return false }
         return state.withLock { s in
-            let remaining = maxBytes - s.data.count
-            if remaining <= 0 {
-                s.exceeded = true
-                return true
-            }
-            if slice.count > remaining {
-                s.data.append(contentsOf: slice.prefix(remaining))
-                s.exceeded = true
-                return true
-            }
-            s.data.append(contentsOf: slice)
-            return false
+            let rem = maxBytes - s.data.count; if rem <= 0 { s.exceeded = true; return true }
+            if slice.count > rem { s.data.append(contentsOf: slice.prefix(rem)); s.exceeded = true; return true }
+            s.data.append(contentsOf: slice); return false
         }
     }
-
-    func snapshot() -> (data: Data, exceeded: Bool) {
-        state.withLock { ($0.data, $0.exceeded) }
-    }
-
-    /// Decodes captured bytes safely; if truncated at the cap, drops the incomplete trailing token.
-    func safeUTF8Text() -> String {
-        let snap = snapshot()
-        return Self.safeUTF8Text(from: snap.data, truncated: snap.exceeded)
-    }
-
+    func snapshot() -> (data: Data, exceeded: Bool) { state.withLock { $0 } }
+    func safeUTF8Text() -> String { let s = snapshot(); return Self.safeUTF8Text(from: s.data, truncated: s.exceeded) }
     static func safeUTF8Text(from data: Data, truncated: Bool) -> String {
-        guard !data.isEmpty else { return "" }
-        let text = String(decoding: data, as: UTF8.self)
-        guard truncated else {
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let lastBreak = text.lastIndex(where: { ch in
-            ch.unicodeScalars.contains { s in
-                s.value == 0x20 || s.value == 0x09 || s.value == 0x0A || s.value == 0x0D || s.value == 0x2028 || s.value == 0x2029
-            }
-        }) else {
-            return ""
-        }
-        return String(text[..<lastBreak]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !data.isEmpty else { return "" }; let text = String(decoding: data, as: UTF8.self)
+        guard truncated else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let br = text.lastIndex(where: { $0.unicodeScalars.contains { v in v.value == 32 || v.value == 9 || v.value == 10 || v.value == 13 || v.value == 0x2028 || v.value == 0x2029 } }) else { return "" }
+        return String(text[..<br]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
-/// Thread-safe lifecycle coordinator for a `Process`.
-/// Separates logical completion (`reason == .completed`) from OS process termination (`signaled`/`reaped`)
-/// so interactive servers (like `codex app-server`) are still actively terminated and reaped.
 final class ProcessTerminationGuard: Sendable {
-    enum StopReason: Equatable, Sendable {
-        case none
-        case completed
-        case timeout
-        case cancelled
-        case outputLimitExceeded
+    enum StopReason: Equatable, Sendable { case none, completed, timeout, cancelled, outputLimitExceeded }
+    private struct State: Sendable { var started = false, pid: pid_t = 0, reason: StopReason = .none, signaled = false, reaped = false, killToken: UInt64 = 0 }
+    private let state = OSAllocatedUnfairLock(initialState: State()), process: Process
+    init(process: Process) { self.process = process }
+    var stopReason: StopReason { state.withLock { $0.reason } }
+    private func trigger(_ mutate: @Sendable (inout State) -> Void) {
+        if let (pid, token) = state.withLock({ s -> (pid_t, UInt64)? in
+            mutate(&s); guard s.started && !s.signaled && !s.reaped && s.reason != .none && s.reason != .completed && s.pid > 0 else { return nil }
+            s.signaled = true; _ = Darwin.kill(s.pid, SIGTERM); s.killToken &+= 1; return (s.pid, s.killToken)
+        }) { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.state.withLock { s in if s.started && !s.reaped && s.pid == pid && s.killToken == token { _ = Darwin.kill(pid, SIGKILL) } } } }
     }
-
-    private struct State: Sendable {
-        var started = false
-        var pid: pid_t = 0
-        var reason: StopReason = .none
-        var signaled = false
-        var reaped = false
-        var killToken: UInt64 = 0
+    func markStarted() { let pid = process.processIdentifier; trigger { $0.started = true; $0.pid = pid } }
+    func abort(reason: StopReason) { trigger { if $0.reason == .none { $0.reason = reason } } }
+    @discardableResult func markLogicalCompletion() -> Bool { state.withLock { guard $0.reason == .none else { return false }; $0.reason = .completed; return true } }
+    func markReaped() { state.withLock { $0.reaped = true; $0.killToken &+= 1 } }
+    private static func waitExitEvent(pid: pid_t, seconds: TimeInterval) {
+        guard seconds > 0 && pid > 0 else { return }; let kq = kqueue(); guard kq >= 0 else { Thread.sleep(forTimeInterval: min(seconds, 0.05)); return }; defer { Darwin.close(kq) }
+        var ev = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT), fflags: UInt32(NOTE_EXIT), data: 0, udata: nil), out = kevent()
+        let ns = Int64(seconds * 1_000_000_000); var ts = timespec(tv_sec: Int(ns / 1_000_000_000), tv_nsec: Int(ns % 1_000_000_000)); _ = kevent(kq, &ev, 1, &out, 1, &ts)
     }
-
-    private let state = OSAllocatedUnfairLock(initialState: State())
-    private let process: Process
-
-    init(process: Process) {
-        self.process = process
-    }
-
-    var stopReason: StopReason {
-        state.withLock { $0.reason }
-    }
-
-    /// Records the started PID atomically. If `abort(reason:)` already fired before `process.run()` completed
-    /// (pre-start cancellation/timeout race), immediately triggers termination.
-    func markStarted() {
-        let shouldTerminatePid: pid_t? = state.withLock { s in
-            s.started = true
-            s.pid = process.processIdentifier
-            if s.reason != .none && s.reason != .completed && !s.signaled && !s.reaped {
-                s.signaled = true
-                return s.pid
-            }
-            return nil
-        }
-        if let pid = shouldTerminatePid, pid > 0 {
-            sendTermThenScheduledKill(pid: pid)
-        }
-    }
-
-    /// Marks logical completion without suppressing process termination in `ensureReaped()`.
-    @discardableResult
-    func markLogicalCompletion() -> Bool {
-        state.withLock { s in
-            if s.reason == .none {
-                s.reason = .completed
-                return true
-            }
-            return false
-        }
-    }
-
-    /// Requests termination once for the given abort reason. Safe to call from any thread before or after start.
-    func abort(reason: StopReason) {
-        let targetPid: pid_t? = state.withLock { s in
-            if s.reason == .none {
-                s.reason = reason
-            }
-            guard s.started, !s.signaled, !s.reaped else { return nil }
-            s.signaled = true
-            return s.pid
-        }
-        if let pid = targetPid, pid > 0 {
-            sendTermThenScheduledKill(pid: pid)
-        }
-    }
-
-    /// Marks the process as reaped in the kernel immediately after `waitUntilExit()`.
-    func markReaped() {
-        state.withLock { s in
-            s.reaped = true
-            s.killToken &+= 1
-        }
-    }
-
-    private func sendTermThenScheduledKill(pid: pid_t) {
-        guard process.isRunning else { return }
-        _ = Darwin.kill(pid, SIGTERM)
-        let token: UInt64 = state.withLock { s in
-            s.killToken &+= 1
-            return s.killToken
-        }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self else { return }
-            let killPid: pid_t? = self.state.withLock { s in
-                guard s.started, !s.reaped, s.pid == pid, s.killToken == token else { return nil }
-                return s.pid
-            }
-            if let killPid, killPid > 0, self.process.isRunning {
-                _ = Darwin.kill(killPid, SIGKILL)
-            }
-        }
-    }
-
-    /// Ensures the child process exits cleanly (with optional brief grace window for stdin EOF),
-    /// escalates to SIGTERM -> SIGKILL if needed, cancels any delayed kill, and reaps via `waitUntilExit()`.
     func ensureReaped(gracePeriodSeconds: TimeInterval = 0.0) {
-        let info: (started: Bool, pid: pid_t, alreadyReaped: Bool) = state.withLock {
-            ($0.started, $0.pid, $0.reaped)
-        }
-        guard info.started, !info.alreadyReaped else { return }
-
-        if gracePeriodSeconds > 0 && process.isRunning {
-            let graceDeadline = UptimeClock.now() + gracePeriodSeconds
-            while process.isRunning && UptimeClock.now() < graceDeadline {
-                Thread.sleep(forTimeInterval: 0.02)
-            }
-        }
-
+        let info = state.withLock { ($0.started, $0.pid, $0.reaped, $0.signaled) }; guard info.0 && !info.2 else { return }
+        if gracePeriodSeconds > 0 && !info.3 && process.isRunning { Self.waitExitEvent(pid: info.1, seconds: gracePeriodSeconds) }
         if process.isRunning {
-            let shouldSendTerm: pid_t? = state.withLock { s in
-                guard !s.reaped else { return nil }
-                if !s.signaled {
-                    s.signaled = true
-                    return s.pid
-                }
-                return nil
-            }
-            if let pid = shouldSendTerm, pid > 0 {
-                _ = Darwin.kill(pid, SIGTERM)
-            }
-
-            let termDeadline = UptimeClock.now() + 0.35
-            while process.isRunning && UptimeClock.now() < termDeadline {
-                Thread.sleep(forTimeInterval: 0.02)
-            }
-
-            if process.isRunning && info.pid > 0 {
-                _ = Darwin.kill(info.pid, SIGKILL)
-            }
+            state.withLock { s in if !s.reaped && !s.signaled && s.pid > 0 { s.signaled = true; _ = Darwin.kill(s.pid, SIGTERM) } }
+            if process.isRunning { Self.waitExitEvent(pid: info.1, seconds: 0.35) }
+            state.withLock { s in if !s.reaped && s.pid > 0 && process.isRunning { _ = Darwin.kill(s.pid, SIGKILL) } }
         }
-
-        process.waitUntilExit()
-        state.withLock { s in
-            s.reaped = true
-            s.killToken &+= 1
-        }
+        process.waitUntilExit(); markReaped()
     }
 }
 
 enum ProcessRunner {
-    static let defaultMaxStdoutBytes = 1_048_576 // 1 MB
-    static let defaultMaxStderrBytes = 16_384    // 16 KB
+    static let defaultMaxStdoutBytes = 1_048_576, defaultMaxStderrBytes = 16_384, neutralWorkingDirectory = "/"
+    static func disableSIGPIPE(on fd: Int32) { _ = fcntl(fd, F_SETNOSIGPIPE, 1) }
+    private static func check(_ r: ProcessTerminationGuard.StopReason) throws { if r == .timeout { throw ProcessRunnerError.timeout }; if r == .cancelled { throw ProcessRunnerError.cancelled }; if r == .outputLimitExceeded { throw ProcessRunnerError.outputLimitExceeded } }
 
-    /// Disables SIGPIPE on a file descriptor (macOS F_SETNOSIGPIPE).
-    static func disableSIGPIPE(on fd: Int32) {
-        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
-    }
-
-    /// Keep Codex and Antigravity out of the caller’s project. Claude uses a private empty directory.
-    static let neutralWorkingDirectory = "/"
-
-    /// Runs a blocking subprocess `body` on a utility thread. Cancelling the calling Task aborts the child through
-    /// `terminationGuard`; the body sees the stop reason and unwinds. Shared by one-shot runs and the Codex session.
-    static func runDetached<T: Sendable>(
-        terminationGuard: ProcessTerminationGuard,
-        _ body: @escaping @Sendable () throws -> T
+    private static func runCore<T: Sendable>(
+        executablePath: String, arguments: [String], environment: [String: String], cwd: String?, timeoutSeconds: TimeInterval, maxStderrBytes: Int, interactive: Bool, graceSeconds: TimeInterval, initialWrite: Data? = nil,
+        onStdout: @escaping @Sendable (ArraySlice<UInt8>, (Data) throws -> Void) throws -> T?,
+        onFinish: @escaping @Sendable (Process, ProcessTerminationGuard, BoundedDataBuffer, Bool, Bool, (Data) throws -> Void, () -> Void) throws -> T
     ) async throws -> T {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+        let p = Process(); p.executableURL = URL(fileURLWithPath: executablePath); p.arguments = arguments; p.environment = environment
+        if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
+        let outP = Pipe(), errP = Pipe(), inP: Pipe? = interactive ? Pipe() : nil; p.standardOutput = outP; p.standardError = errP
+        if let inP { p.standardInput = inP; disableSIGPIPE(on: inP.fileHandleForWriting.fileDescriptor) } else { p.standardInput = FileHandle.nullDevice }
+        let g = ProcessTerminationGuard(process: p)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
                 DispatchQueue.global(qos: .utility).async {
-                    continuation.resume(with: Result { try body() })
+                    cont.resume(with: Result {
+                        if g.stopReason == .cancelled { throw ProcessRunnerError.cancelled }
+                        let errBuf = BoundedDataBuffer(maxBytes: maxStderrBytes)
+                        var outFD = outP.fileHandleForReading.fileDescriptor, errFD = errP.fileHandleForReading.fileDescriptor
+                        defer { try? inP?.fileHandleForWriting.close(); g.ensureReaped(gracePeriodSeconds: graceSeconds); try? outP.fileHandleForReading.close(); try? errP.fileHandleForReading.close() }
+                        func closeChild() { try? inP?.fileHandleForReading.close(); try? outP.fileHandleForWriting.close(); try? errP.fileHandleForWriting.close() }
+                        do { try p.run(); g.markStarted(); closeChild() } catch { closeChild(); throw ProcessRunnerError.launchFailed }
+                        let deadline = UptimeClock.now() + timeoutSeconds, tw = DispatchWorkItem { g.abort(reason: .timeout) }
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: tw); defer { tw.cancel() }
+                        func drainErr() {
+                            guard errFD >= 0, !errBuf.snapshot().exceeded else { return }; let end = min(deadline, UptimeClock.now() + 0.2); var b = [UInt8](repeating: 0, count: 4096)
+                            while errFD >= 0 && UptimeClock.now() < end && (g.stopReason == .none || g.stopReason == .completed) {
+                                var pf = pollfd(fd: errFD, events: Int16(POLLIN), revents: 0); let r = Darwin.poll(&pf, 1, Int32(max(1, min((end - UptimeClock.now()) * 1000, 50))))
+                                if r < 0 { if errno == EINTR { continue }; break }; if r == 0 { continue }
+                                let n = (pf.revents & Int16(POLLIN | POLLHUP)) != 0 ? Darwin.read(errFD, &b, b.count) : 0
+                                if n > 0 { if errBuf.append(b[0..<n]) { break } } else if n == 0 || errno != EINTR { errFD = -1; break }
+                            }
+                        }
+                        func writeFrame(_ d: Data) throws { do { try inP!.fileHandleForWriting.write(contentsOf: d) } catch { try? inP!.fileHandleForWriting.close(); drainErr(); throw error } }
+                        if let initialWrite { try writeFrame(initialWrite) }
+                        var rb = [UInt8](repeating: 0, count: interactive ? 4096 : 16_384), postExit: TimeInterval?
+                        while outFD >= 0 || (!interactive && errFD >= 0) {
+                            if g.stopReason == .timeout || g.stopReason == .cancelled || g.stopReason == .outputLimitExceeded { break }
+                            let now = UptimeClock.now(); if now >= deadline { g.abort(reason: .timeout); break }
+                            if !interactive && !p.isRunning { let cap = postExit ?? min(deadline, now + 0.5); postExit = cap; if now >= cap { break } }
+                            var pfds = [pollfd](), sI: Int?, eI: Int?
+                            if outFD >= 0 { sI = pfds.count; pfds.append(pollfd(fd: outFD, events: Int16(POLLIN), revents: 0)) }
+                            if errFD >= 0 { eI = pfds.count; pfds.append(pollfd(fd: errFD, events: Int16(POLLIN), revents: 0)) }
+                            let r = Darwin.poll(&pfds, nfds_t(pfds.count), Int32(min(max((min(deadline, postExit ?? deadline) - now) * 1000, 1), interactive ? 500 : 250)))
+                            if r < 0 { if errno == EINTR { continue }; break }; if r == 0 { continue }
+                            if let i = eI, pfds[i].revents != 0 { let n = Darwin.read(errFD, &rb, rb.count); if n > 0 { if errBuf.append(rb[0..<n]) && !interactive && !p.isRunning { errFD = -1 } } else if n == 0 || errno != EINTR { errFD = -1 } }
+                            if let i = sI, pfds[i].revents != 0 { let n = Darwin.read(outFD, &rb, rb.count); if n > 0 { if let done = try onStdout(rb[0..<n], writeFrame) { _ = g.markLogicalCompletion(); return done } } else if n == 0 || errno != EINTR { outFD = -1 } }
+                        }
+                        return try onFinish(p, g, errBuf, outFD < 0, errFD < 0, writeFrame, drainErr)
+                    })
                 }
             }
-        } onCancel: {
-            terminationGuard.abort(reason: .cancelled)
-        }
+        } onCancel: { g.abort(reason: .cancelled) }
     }
 
-    /// Aborts the child with `.timeout` after `seconds` unless the returned work item is cancelled first.
-    static func armTimeout(_ seconds: TimeInterval, for terminationGuard: ProcessTerminationGuard) -> DispatchWorkItem {
-        let work = DispatchWorkItem { terminationGuard.abort(reason: .timeout) }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
-        return work
+    static func runOneShot(executablePath: String, arguments: [String], environment: [String: String], timeoutSeconds: TimeInterval, maxStdoutBytes: Int = defaultMaxStdoutBytes, maxStderrBytes: Int = defaultMaxStderrBytes, currentDirectoryPath: String? = nil) async throws -> ProcessResult {
+        let outBuf = BoundedDataBuffer(maxBytes: maxStdoutBytes)
+        return try await runCore(executablePath: executablePath, arguments: arguments, environment: environment, cwd: currentDirectoryPath, timeoutSeconds: timeoutSeconds, maxStderrBytes: maxStderrBytes, interactive: false, graceSeconds: 0,
+            onStdout: { s, _ -> ProcessResult? in if outBuf.append(s) { throw ProcessRunnerError.outputLimitExceeded }; return nil },
+            onFinish: { p, g, errBuf, outEOF, errEOF, _, _ in
+                if outEOF && errEOF && g.markLogicalCompletion() { p.waitUntilExit(); g.markReaped() } else { g.ensureReaped() }
+                try check(g.stopReason); let out = outBuf.snapshot(); if out.exceeded { throw ProcessRunnerError.outputLimitExceeded }
+                let err = errBuf.snapshot(); return ProcessResult(exitCode: p.terminationStatus, stdout: out.data, stderr: err.data, stderrTruncated: err.exceeded)
+            })
     }
 
-    /// Runs a one-shot CLI command with bounded stdout/stderr capture, timeout, and Swift Task cancellation.
-    static func runOneShot(
-        executablePath: String,
-        arguments: [String],
-        environment: [String: String],
-        timeoutSeconds: TimeInterval,
-        maxStdoutBytes: Int = defaultMaxStdoutBytes,
-        maxStderrBytes: Int = defaultMaxStderrBytes,
-        currentDirectoryPath: String? = nil
-    ) async throws -> ProcessResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        process.environment = environment
-        if let currentDirectoryPath {
-            process.currentDirectoryURL = URL(fileURLWithPath: currentDirectoryPath, isDirectory: true)
-        }
+    private final class LineBuf: @unchecked Sendable { var line = Data(), total = 0, lines = 0 }
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        process.standardInput = FileHandle.nullDevice
-
-        let terminationGuard = ProcessTerminationGuard(process: process)
-
-        return try await runDetached(terminationGuard: terminationGuard) {
-            try runOneShotSync(
-                process: process,
-                stdoutPipe: stdoutPipe,
-                stderrPipe: stderrPipe,
-                terminationGuard: terminationGuard,
-                timeoutSeconds: timeoutSeconds,
-                maxStdoutBytes: maxStdoutBytes,
-                maxStderrBytes: maxStderrBytes
-            )
-        }
-    }
-
-    private static func runOneShotSync(
-        process: Process,
-        stdoutPipe: Pipe,
-        stderrPipe: Pipe,
-        terminationGuard: ProcessTerminationGuard,
-        timeoutSeconds: TimeInterval,
-        maxStdoutBytes: Int,
-        maxStderrBytes: Int
-    ) throws -> ProcessResult {
-        // Check pre-start cancellation before launching child process.
-        if terminationGuard.stopReason == .cancelled {
-            throw ProcessRunnerError.cancelled
-        }
-
-        let stdoutBuffer = BoundedDataBuffer(maxBytes: maxStdoutBytes)
-        let stderrBuffer = BoundedDataBuffer(maxBytes: maxStderrBytes)
-        var stdoutFD = stdoutPipe.fileHandleForReading.fileDescriptor
-        var stderrFD = stderrPipe.fileHandleForReading.fileDescriptor
-
-        defer {
-            // Reap child BEFORE closing read handles; single-threaded poll loop has already exited.
-            terminationGuard.ensureReaped()
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForReading.close()
-        }
-
+    static func runLineSession<T: Sendable>(provider: ProviderID, executablePath: String, arguments: [String], environment: [String: String], timeoutSeconds: TimeInterval, maxLineBytes: Int, maxTotalStdoutBytes: Int, maxLines: Int, initialWrite: Data, onLine: @escaping @Sendable (Data, Bool, (Data) throws -> Void) throws -> T?) async throws -> T {
+        let buf = LineBuf()
+        @Sendable func dispatch(_ raw: Data, eof: Bool, write: (Data) throws -> Void) throws -> T? { var s = raw; if s.last == 13 { s.removeLast() }; guard !s.isEmpty else { return nil }; buf.lines += 1; if buf.lines > maxLines { throw ProcessRunnerError.outputLimitExceeded }; return try onLine(s, eof, write) }
         do {
-            try process.run()
-            terminationGuard.markStarted()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        } catch {
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForWriting.close()
-            throw ProcessRunnerError.launchFailed
-        }
-
-        let deadline = UptimeClock.now() + timeoutSeconds
-        let timeoutWork = armTimeout(timeoutSeconds, for: terminationGuard)
-        defer { timeoutWork.cancel() }
-
-        // Single-threaded Darwin.poll() loop over both pipes before waitUntilExit().
-        // Eliminates async readabilityHandler vs close() fd races while bounding post-exit grandchild drain.
-        var readBuf = [UInt8](repeating: 0, count: 16_384)
-        var postExitDeadline: TimeInterval?
-
-        while stdoutFD >= 0 || stderrFD >= 0 {
-            let reason = terminationGuard.stopReason
-            if reason == .timeout || reason == .cancelled || reason == .outputLimitExceeded {
-                break
-            }
-            let now = UptimeClock.now()
-            if now >= deadline {
-                terminationGuard.abort(reason: .timeout)
-                break
-            }
-            if !process.isRunning {
-                let cap = postExitDeadline ?? min(deadline, now + 0.5)
-                postExitDeadline = cap
-                if now >= cap {
-                    break
-                }
-            }
-
-            let effectiveDeadline = min(deadline, postExitDeadline ?? deadline)
-            let remMs = Int32(min(max((effectiveDeadline - UptimeClock.now()) * 1000.0, 1), 250))
-
-            var pfds: [pollfd] = []
-            pfds.reserveCapacity(2)
-            let stdoutIndex: Int?
-            if stdoutFD >= 0 {
-                stdoutIndex = pfds.count
-                pfds.append(pollfd(fd: stdoutFD, events: Int16(POLLIN), revents: 0))
-            } else {
-                stdoutIndex = nil
-            }
-            let stderrIndex: Int?
-            if stderrFD >= 0 {
-                stderrIndex = pfds.count
-                pfds.append(pollfd(fd: stderrFD, events: Int16(POLLIN), revents: 0))
-            } else {
-                stderrIndex = nil
-            }
-
-            let r = Darwin.poll(&pfds, nfds_t(pfds.count), remMs)
-            if r < 0 {
-                if errno == EINTR { continue }
-                break
-            }
-            if r == 0 {
-                continue
-            }
-
-            if let sIdx = stdoutIndex, pfds[sIdx].revents != 0 {
-                let n = Darwin.read(stdoutFD, &readBuf, readBuf.count)
-                if n > 0 {
-                    if stdoutBuffer.append(readBuf[0..<n]) {
-                        terminationGuard.abort(reason: .outputLimitExceeded)
-                        break
-                    }
-                } else if n == 0 || (n < 0 && errno != EINTR) {
-                    stdoutFD = -1
-                }
-            }
-
-            if let eIdx = stderrIndex, pfds[eIdx].revents != 0 {
-                let n = Darwin.read(stderrFD, &readBuf, readBuf.count)
-                if n > 0 {
-                    let exceeded = stderrBuffer.append(readBuf[0..<n])
-                    if exceeded && !process.isRunning {
-                        stderrFD = -1
-                    }
-                } else if n == 0 || (n < 0 && errno != EINTR) {
-                    stderrFD = -1
-                }
-            }
-        }
-
-        if terminationGuard.stopReason == .none {
-            process.waitUntilExit()
-            // Cancel timeout and mark PID reaped immediately so no late abort can signal a reused PID.
-            timeoutWork.cancel()
-            terminationGuard.markReaped()
-            _ = terminationGuard.markLogicalCompletion()
-        } else {
-            timeoutWork.cancel()
-            terminationGuard.ensureReaped()
-        }
-
-        switch terminationGuard.stopReason {
-        case .timeout:
-            throw ProcessRunnerError.timeout
-        case .cancelled:
-            throw ProcessRunnerError.cancelled
-        case .outputLimitExceeded:
-            throw ProcessRunnerError.outputLimitExceeded
-        case .completed, .none:
-            let out = stdoutBuffer.snapshot()
-            if out.exceeded {
-                throw ProcessRunnerError.outputLimitExceeded
-            }
-            let err = stderrBuffer.snapshot()
-            return ProcessResult(
-                exitCode: process.terminationStatus,
-                stdout: out.data,
-                stderr: err.data,
-                stderrTruncated: err.exceeded
-            )
-        }
+            return try await runCore(executablePath: executablePath, arguments: arguments, environment: environment, cwd: neutralWorkingDirectory, timeoutSeconds: timeoutSeconds, maxStderrBytes: defaultMaxStderrBytes, interactive: true, graceSeconds: 0.15, initialWrite: initialWrite,
+                onStdout: { slice, write in
+                    buf.total += slice.count; if buf.total > maxTotalStdoutBytes { throw ProcessRunnerError.outputLimitExceeded }; buf.line.append(contentsOf: slice); var start = buf.line.startIndex
+                    while let nl = buf.line[start...].firstIndex(of: 10) { if nl - start > maxLineBytes { throw ProcessRunnerError.outputLimitExceeded }; let item = Data(buf.line[start..<nl]); start = nl + 1; if let val = try dispatch(item, eof: false, write: write) { return val } }
+                    if start > buf.line.startIndex { buf.line.removeSubrange(buf.line.startIndex..<start) }; if buf.line.count > maxLineBytes { throw ProcessRunnerError.outputLimitExceeded }; return nil
+                },
+                onFinish: { _, g, errBuf, _, _, write, drain in
+                    if !buf.line.isEmpty, let val = try dispatch(buf.line, eof: true, write: write) { _ = g.markLogicalCompletion(); return val }
+                    try check(g.stopReason); drain(); g.ensureReaped(gracePeriodSeconds: 0.15); try check(g.stopReason); throw ProviderError.classifyFailure(provider: provider, rawDetail: errBuf.safeUTF8Text())
+                })
+        } catch let e as ProviderError { throw e } catch let e as ProcessRunnerError { throw ProviderError.from(e, provider: provider) } catch { throw ProviderError.classifyFailure(provider: provider, rawDetail: error.localizedDescription) }
     }
 }
