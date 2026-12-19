@@ -1,0 +1,19 @@
+{
+  "description": "Answer /accpy locally with the Python port (preview). The quota report is shown to you and never sent to the model.",
+  "hooks": {
+    "UserPromptExpansion": [
+      {
+        "matcher": "agent-quota-py:accpy|accpy",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I -X utf8 -B \"${CLAUDE_PLUGIN_ROOT}/preview_hook.py\" \"${CLAUDE_PLUGIN_DATA}\"",
+            "timeout": 120,
+            "statusMessage": "Agent Quota · Python 预览查询中 / Python preview",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

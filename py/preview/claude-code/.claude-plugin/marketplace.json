@@ -1,0 +1,12 @@
+{
+  "name": "agent-quota-preview",
+  "description": "Agent Quota Python port, local preview (branch rewrite/python). Never published.",
+  "owner": {"name": "koolee", "url": "https://github.com/kooleelee"},
+  "plugins": [
+    {
+      "name": "agent-quota-py",
+      "source": "./",
+      "description": "/accpy answers with the Python port from this worktree, next to the shipping /acc."
+    }
+  ]
+}

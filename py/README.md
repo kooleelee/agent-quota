@@ -42,6 +42,7 @@ until the cutover; `Tests/test_parity.py` enforces that.
 | `agent_quota/process.py` | `ProcessRunner.swift` | Termination guard, bounded buffers |
 | `agent_quota/providers/*.py` | `*Provider.swift`, `ProviderRegistry.swift` | One module per provider |
 | `agent_quota/constants.py` | `build_support.py` | Version and query budgets, read from the repository files |
+| `preview/claude-code/` | `claude_hook.py`, `hooks/` | Local `/accpy` preview plugin for Claude Code (see "Preview") |
 | `SYNCED_FROM` | – | Last `main` commit whose `Sources/` the port matches |
 
 ## Status / 进度
@@ -114,6 +115,40 @@ port on the same fake CLIs, comparing exit status, stdout, stderr and what the f
   two spellings ("module '…' is defined in both …").
 - Add a scenario for every behaviour you port, including error paths. Reset times must be relative
   to the scenario (`later()`), with a 30-second margin.
+
+## Preview in Hermes and Claude Code / 在 Hermes 和 Claude Code 里预览
+
+`/accpy` runs the port from this worktree next to the shipping `/acc`, which stays untouched. Nothing is
+pushed or merged. Change the user's clients only with their consent. The preview runs whatever this
+worktree holds, uncommitted edits included.
+在客户端里用 `/accpy` 预览 Python 版，`/acc` 不变；改用户的客户端配置前先征得同意。
+
+- **Hermes**, an exec quick command next to `/acc` (the desktop and iPhone apps read it at once;
+  WhatsApp and Telegram may need a gateway restart, which only the user does):
+
+  ```sh
+  hermes config set quick_commands.accpy.type exec
+  hermes config set quick_commands.accpy.command "$HOME/agent-quota-py/py/agent-quota \"\$('/Applications/Hermes Agent.app/Contents/Resources/agent-payload/bin/hermes' config get display.language 2>/dev/null || true)\""
+  hermes config set quick_commands.accpy.description "Agent Quota · Python 预览 / Python port preview"
+  ```
+
+- **Claude Code**, a user-scope plugin read in place from `preview/claude-code/` (new sessions only).
+  `preview_hook.py` reuses `claude_hook.py` and replaces only `run_cached` with `py/agent-quota`:
+
+  ```sh
+  claude plugin marketplace add ~/agent-quota-py/py/preview/claude-code
+  claude plugin install agent-quota-py@agent-quota-preview
+  ```
+
+  Zero-token check: `claude -p --strict-mcp-config --max-turns 1 --output-format json "/accpy" < /dev/null`
+  must report `num_turns` 0 and `total_cost_usd` 0.
+- **Remove**:
+
+  ```sh
+  hermes config unset quick_commands.accpy
+  claude plugin uninstall agent-quota-py@agent-quota-preview
+  claude plugin marketplace remove agent-quota-preview
+  ```
 
 ## Foundation behaviour / Foundation 行为
 
