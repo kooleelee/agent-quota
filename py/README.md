@@ -109,6 +109,9 @@ port on the same fake CLIs, comparing exit status, stdout, stderr and what the f
 - Set `AGENT_QUOTA_SWIFT_CACHE` to a private folder to keep the Swift module cache between runs
   (the first build takes 2–3 minutes, later ones seconds). `AGENT_QUOTA_PARITY_PYTHON` picks another
   interpreter, e.g. the one Hermes ships.
+- The test resolves the cache path (`/tmp/x` becomes `/private/tmp/x`). When you build by hand with the
+  same cache, pass the resolved path: `swift-frontend` crashes when one module cache is reached through
+  two spellings ("module '…' is defined in both …").
 - Add a scenario for every behaviour you port, including error paths. Reset times must be relative
   to the scenario (`later()`), with a 30-second margin.
 
