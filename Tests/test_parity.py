@@ -1,15 +1,17 @@
-"""Swift ↔ Python parity for the port on branch rewrite/python (py/README.md).
+"""Python ↔ Swift parity: the Python program must behave exactly like the last Swift release (2.7.0).
 
-Three layers, from fine to coarse:
-- ProbeTests run Tests/parity_probe.swift (the real Swift functions) and Tests/parity_probe.py on the
+Tests/reference/ holds that Swift code, frozen: it is never shipped or changed, only built here as the
+reference. Two layers:
+- ProbeTests run Tests/parity_probe.swift (the reference functions) and Tests/parity_probe.py on the
   corpora in Tests/parity_corpus.py; every line must match.
-- ParityTests run the Swift fixtures build and the Python port with the same fake CLIs, arguments,
-  environment and MCP input. Output must be byte-identical, and each fake CLI must see the same
-  arguments, folder, environment and stdin.
-- PythonRuntimeTests run Tests/test_runtime.py, written for the Swift build, against the Python port.
+- ParityTests run the reference fixtures build and the Python program with the same fake CLIs,
+  arguments, environment and MCP input. Output must be byte-identical, and each fake CLI must see the
+  same arguments, folder, environment and stdin.
 
-A cold Swift module cache makes the first build take 2–3 minutes. Set AGENT_QUOTA_SWIFT_CACHE to a
-private folder kept between runs (created with mode 700) to reuse it; CI builds from scratch.
+Python fixes that change behaviour on purpose (for example run_one_shot's timeout) get their own tests
+elsewhere and no scenario here. Needs Swift 6 (xcrun swiftc), so it runs only with AGENT_QUOTA_PARITY_TEST=1.
+A cold Swift module cache makes the first build take 2–3 minutes: set AGENT_QUOTA_SWIFT_CACHE to a
+private folder kept between runs to reuse it, and split runs with -k (docs/development.md).
 """
 from concurrent.futures import ThreadPoolExecutor
 import difflib
@@ -21,6 +23,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,23 +31,19 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-PY = ROOT/'py'
+REFERENCE = Path(__file__).resolve().parent/'reference'
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(PY))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_support  # noqa: E402
-from build_support import VERSION, compile_swift, module_cache  # noqa: E402
+from build_support import VERSION  # noqa: E402
 import parity_corpus  # noqa: E402
-import test_runtime  # noqa: E402
+from test_runtime import fixture_program  # noqa: E402
 
 PYTHON = os.environ.get('AGENT_QUOTA_PARITY_PYTHON', sys.executable)
-
-LAUNCHER = '''#!{python} -I -X utf8
-import sys
-sys.path.insert(0, {package!r})
-from agent_quota.cli import main
-sys.exit(main(sys.argv[1:], fixtures=True))
-'''
+ENABLED = sys.platform == 'darwin' and os.environ.get('AGENT_QUOTA_PARITY_TEST') == '1'
+COMMON = sorted((REFERENCE/'Core').glob('*.swift')) + [REFERENCE/'Format.swift']
+SOURCES = COMMON + [REFERENCE/'MCP.swift', REFERENCE/'AgentQuota.swift']
+BUILD_TIMEOUT = 600
 
 # A fake codex, claude or agy. sh records what the CLI sees before any interpreter can add variables.
 STUB = '''#!/bin/sh
@@ -105,7 +104,7 @@ BUILD = {}
 def setUpModule():
     """Builds the Swift fixtures binary and the probe at the same time. With AGENT_QUOTA_SWIFT_CACHE,
     both are kept there, keyed by their inputs, so parallel test processes build them once."""
-    if sys.platform != 'darwin':
+    if not ENABLED:
         return
     temp = tempfile.TemporaryDirectory(prefix='quota parity ')
     unittest.addModuleCleanup(temp.cleanup)
@@ -113,9 +112,8 @@ def setUpModule():
     cache = os.environ.get('AGENT_QUOTA_SWIFT_CACHE')
     cache = Path(cache).resolve() if cache else folder
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    module_cache(cache, create=True)
     inputs = hashlib.sha256()
-    for path in [*build_support.SOURCES, Path(__file__).with_name('parity_probe.swift'), ROOT/'build_support.py',
+    for path in [*SOURCES, Path(__file__).with_name('parity_probe.swift'), ROOT/'agent_quota'/'constants.py',
                  ROOT/'plugin.yaml']:
         inputs.update(path.read_bytes())
     built = cache/f'parity-{inputs.hexdigest()[:16]}'
@@ -124,8 +122,8 @@ def setUpModule():
         if not (built/'done').exists():
             built.mkdir(mode=0o700, exist_ok=True)
             with ThreadPoolExecutor(2) as pool:
-                swift = pool.submit(compile_swift, built/'agent-quota', cache, mode='fixtures')
-                probe = pool.submit(build_probe, built/'parity-probe', cache)
+                swift = pool.submit(swiftc, built/'agent-quota', cache, [*SOURCES], ['-D', 'QUOTA_FIXTURES'])
+                probe = pool.submit(swiftc, built/'parity-probe', cache, [*COMMON, Path(__file__).with_name('parity_probe.swift')])
                 swift.result()
                 probe.result()
             (built/'done').write_text('')
@@ -134,14 +132,31 @@ def setUpModule():
     BUILD.update(folder=folder, cache=cache, swift=folder/'agent-quota', probe=folder/'parity-probe')
 
 
-def build_probe(target, cache):
-    modules = module_cache(cache, create=True)
+def module_cache(cache):
+    modules = cache/'swift-modules'
+    modules.mkdir(mode=0o700, exist_ok=True)
+    info = modules.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError(f'Unsafe Swift module cache: {modules}')
+    return modules
+
+
+def generate_version(directory):
+    path = Path(directory)/'AgentQuotaVersion.swift'
+    path.write_text(f'enum AgentQuotaVersion {{ static let value = "{VERSION}" }}\n'
+                    f'enum QueryBudget {{ static let codex: Double = {build_support.CODEX_SECONDS}; '
+                    f'static let claude: Double = {build_support.CLAUDE_SECONDS}; static let auth: Double = {build_support.AUTH_SECONDS}; '
+                    f'static let antigravity: Double = {build_support.AGY_SECONDS} }}\n', encoding='utf-8')
+    return path
+
+
+def swiftc(target, cache, sources, flags=()):
+    modules = module_cache(cache)
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
-        sources = [*build_support.COMMON, Path(__file__).with_name('parity_probe.swift'),
-                   build_support.generate_version(stage)]
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(Path.home()), 'TMPDIR': stage, 'CLANG_MODULE_CACHE_PATH': str(modules)}
-        subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-O', '-wmo', '-module-cache-path', modules,
-                        *sources, '-o', target], check=True, cwd=ROOT, env=env, timeout=build_support.BUILD_TIMEOUT)
+        subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-O', '-wmo', '-module-cache-path', modules, *flags,
+                        *sources, generate_version(stage), '-o', target], check=True, cwd=ROOT, env=env, timeout=BUILD_TIMEOUT)
+    target.chmod(0o700)
 
 
 def handshake(*lines):
@@ -186,7 +201,7 @@ def steady_minute():
         time.sleep(61 - second)
 
 
-@unittest.skipUnless(sys.platform == 'darwin', 'macOS Swift runtime')
+@unittest.skipUnless(ENABLED, 'set AGENT_QUOTA_PARITY_TEST=1 (needs Swift 6) to compare with the Swift reference')
 class ProbeTests(unittest.TestCase):
     def compare(self, mode, items, env):
         folder = BUILD['folder']
@@ -229,7 +244,7 @@ class ProbeTests(unittest.TestCase):
         return None
 
 
-@unittest.skipUnless(sys.platform == 'darwin', 'macOS Swift runtime')
+@unittest.skipUnless(ENABLED, 'set AGENT_QUOTA_PARITY_TEST=1 (needs Swift 6) to compare with the Swift reference')
 class ParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -238,9 +253,7 @@ class ParityTests(unittest.TestCase):
         cls.swift = cls.folder/'agent-quota'
         if not cls.swift.exists():
             os.link(BUILD['swift'], cls.swift)
-        cls.python = cls.folder/'agent-quota-python'
-        cls.python.write_text(LAUNCHER.format(python=PYTHON, package=str(PY)))
-        cls.python.chmod(0o700)
+        cls.python = fixture_program(cls.folder/'agent-quota-python', PYTHON)
         (cls.folder/'fake_cli.py').write_text(FAKE_CLI)
         cls.env = dict(HOME=str(cls.folder), TMPDIR=str(cls.folder), PATH='/usr/bin:/bin', LANG='en_US.UTF-8',
                        TZ='America/Los_Angeles')
@@ -638,50 +651,6 @@ def gemini_bucket(bucket_id, fraction, window_name=None, reset=None, name=None):
 
 def agy_usage(buckets):
     return json.dumps({'status': 'success', 'command': {'data': {'groups': [{'name': 'Gemini 3 Pro', 'buckets': buckets}]}}})
-
-
-@unittest.skipUnless(sys.platform == 'darwin', 'macOS Swift runtime')
-class PythonRuntimeTests(test_runtime.RuntimeTests):
-    """Tests/test_runtime.py, unchanged, against the Python port."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.folder = BUILD['folder']/'runtime'
-        cls.folder.mkdir(exist_ok=True)
-        cls.binary = cls.folder/'agent-quota'
-        cls.binary.write_text(LAUNCHER.format(python=PYTHON, package=str(PY)))
-        cls.binary.chmod(0o700)
-        cls.env = dict(HOME=str(cls.folder), TMPDIR=str(cls.folder), PATH='/usr/bin:/bin', LANG='en_US.UTF-8')
-        version = subprocess.check_output([cls.binary, '--version'], env=cls.env, text=True)
-        if version.strip() != f'Agent Quota {VERSION} [offline]':
-            raise RuntimeError('Expected the offline Python launcher')
-
-    def test_swift(self):
-        self.skipTest('Swift unit tests: covered by Tests/test_runtime.py')
-
-
-class SyncTests(unittest.TestCase):
-    """py/SYNCED_FROM names the last Swift commit whose Sources/ the port matches."""
-
-    def test_every_swift_change_is_ported(self):
-        synced = (PY/'SYNCED_FROM').read_text().split()[0]
-        try:
-            known = subprocess.run(['git', '-C', str(ROOT), 'cat-file', '-e', synced + '^{commit}'],
-                                   capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            self.skipTest('git unavailable')
-        if known.returncode != 0:
-            self.skipTest('history unavailable (shallow clone)')
-        log = subprocess.run(['git', '-C', str(ROOT), 'log', '--format=%h %s', f'{synced}..HEAD', '--', 'Sources'],
-                             capture_output=True, text=True, check=True, timeout=30).stdout
-        self.assertEqual(log, '', 'Swift changes not yet ported to py/ (port them, run Tests/test_parity.py, '
-                                  'then set py/SYNCED_FROM to the newest commit):\n' + log)
-
-    def test_constants_match_build_support(self):
-        from agent_quota import constants
-        self.assertEqual(constants.VERSION, build_support.VERSION)
-        for name in ('CODEX_SECONDS', 'CLAUDE_SECONDS', 'AUTH_SECONDS', 'AGY_SECONDS'):
-            self.assertEqual(getattr(constants, name), getattr(build_support, name), name)
 
 
 if __name__ == '__main__':

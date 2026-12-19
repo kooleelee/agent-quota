@@ -29,20 +29,15 @@ def block(text):
     return json.dumps({'decision': 'block', 'reason': text, 'hookSpecificOutput': {'hookEventName': 'UserPromptExpansion', 'suppressOriginalPrompt': True}}, ensure_ascii=False)
 
 
-def prebuild(event, data, runtime=None):
-    if isinstance(event, dict) and event.get('hook_event_name') == 'SessionStart' and data and os.path.isabs(data):
-        (runtime or load_runtime()).prebuild(Path(data) / 'cache')
-
-
 def answer(event, data, environ, runtime=None):
     if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptExpansion' or event.get('command_name') not in COMMANDS: return ''
     rt = runtime or load_runtime(); parsed = parse(event.get('command_args'))
     lang = (parsed and parsed[0]) or rt._language(None, environ); zh = lang == 'zh'
     if parsed is None: return block('用法：/acc [zh|en] [chat|monospace]' if zh else 'Usage: /acc [zh|en] [chat|monospace]')
-    if not data or not os.path.isabs(data):
-        return block('Agent Quota 缺少插件数据目录，请将 Claude Code 更新到 2.1.295 或更高版本。' if zh else 'Agent Quota has no plugin data directory. Update Claude Code to 2.1.295 or later.')
     layout = parsed[1] or ('monospace' if environ.get('CLAUDE_CODE_ENTRYPOINT') == 'cli' else 'chat')
-    report = rt.run_cached(Path(data) / 'cache', [lang, '--layout', layout], chinese=zh)
+    # Bytecode is cached in the plugin's data folder; without one the program still runs, just without a cache.
+    cache = Path(data) / 'cache' if data and os.path.isabs(data) else None
+    report = rt.run_report(cache, [lang, '--layout', layout], chinese=zh)
     return block(report or ('Agent Quota 没有返回结果。' if zh else 'Agent Quota returned no output.'))
 
 
@@ -50,10 +45,6 @@ def main():
     try: event = json.load(sys.stdin)
     except (ValueError, RecursionError): event = None
     data = (sys.argv[1] if len(sys.argv) > 1 else '') or os.environ.get('CLAUDE_PLUGIN_DATA', '')
-    if isinstance(event, dict) and event.get('hook_event_name') == 'SessionStart':
-        try: prebuild(event, data)
-        except Exception: pass
-        return
     try: output = answer(event, data, os.environ)
     except Exception: output = block('Agent Quota could not run. / Agent Quota 无法运行。')
     if output: print(output)

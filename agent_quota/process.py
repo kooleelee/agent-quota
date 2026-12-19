@@ -1,4 +1,4 @@
-"""Port of Sources/Core/ProcessRunner.swift: one poll loop for one-shot commands and line sessions."""
+"""Port of the 2.x Swift Tests/reference/Core/ProcessRunner.swift: one poll loop for one-shot commands and line sessions."""
 import errno
 import fcntl
 import os
@@ -368,6 +368,7 @@ def run_one_shot(executable, arguments, env, timeout, max_stdout=DEFAULT_MAX_STD
                  max_stderr=DEFAULT_MAX_STDERR_BYTES, cwd=None):
     """Raises ProcessRunnerError; otherwise returns the exit status and the captured output."""
     out_buf = BoundedBuffer(max_stdout)
+    deadline = monotonic() + timeout
 
     def on_stdout(chunk, _write):
         if out_buf.append(chunk):
@@ -375,7 +376,17 @@ def run_one_shot(executable, arguments, env, timeout, max_stdout=DEFAULT_MAX_STD
         return None
 
     def on_finish(child, guard, err_buf, out_eof, err_eof, _write, _drain):
-        if out_eof and err_eof and guard.mark_logical_completion():
+        # A child may close stdout and stderr and keep running: the timeout still applies until it exits.
+        # (Swift 2.7.0 marked completion at end of output, which disarmed the timeout and waited forever.)
+        while out_eof and err_eof and _running(child):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                guard.abort(TIMEOUT)
+                break
+            _wait_exit(child, remaining)
+            if _running(child):
+                time.sleep(0.005)  # NOTE_EXIT can arrive just before the child can be reaped
+        if out_eof and err_eof and not _running(child) and guard.mark_logical_completion():
             child.wait()
             guard.mark_reaped()
         else:

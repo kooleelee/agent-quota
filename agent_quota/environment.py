@@ -1,4 +1,4 @@
-"""Port of Sources/Core/CLIEnvironment.swift: safe CLI discovery and the child-process environment.
+"""Port of the 2.x Swift Tests/reference/Core/CLIEnvironment.swift: safe CLI discovery and the child-process environment.
 
 Paths are walked one component at a time with lstat, the way `resolveAndValidate` does, so the
 spelling that reaches the child (its PATH and the executable path) is the same in both versions.

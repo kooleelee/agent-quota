@@ -1,4 +1,4 @@
-"""Port of `JSONValue` and `scanJSONObjectSpans` (Sources/Core/Models.swift).
+"""Port of `JSONValue` and `scanJSONObjectSpans` (Tests/reference/Core/Models.swift).
 
 Swift parses with its own byte-level parser. Python's C `json` scanner accepts the same grammar
 once these differences are closed:

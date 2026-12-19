@@ -1,4 +1,4 @@
-"""Port of Sources/MCP.swift: a stdio MCP server with one tool, acc_usage.
+"""Port of the 2.x Swift Tests/reference/MCP.swift: a stdio MCP server with one tool, acc_usage.
 
 Requests are newline-delimited JSON-RPC. Each read of up to 16 KiB is handled as one batch and its
 replies are written together. tools/call joins the query in flight, if any: every pending call

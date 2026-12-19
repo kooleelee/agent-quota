@@ -2,7 +2,7 @@
 
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v2.7.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v3.0.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -34,7 +34,7 @@ Install this: https://github.com/kooleelee/agent-quota
 
 If it is already installed, the same sentence updates it. Following [AGENTS.md](AGENTS.md), the agent decides between a new install and an update and picks the right method. It changes only Agent Quota's own entry and keeps the previous version for rollback. To do it by hand, see *Install it yourself* below.
 
-Requires macOS 14+, Swift 6 (`xcode-select --install` if needed) and a signed-in CLI for each service you want: `codex`, `claude` or `agy`. Agent Quota runs independently; no separate desktop app is required.
+Requires macOS 14+ and a signed-in CLI for each service you want: `codex`, `claude` or `agy`. Agent Quota runs independently; no separate desktop app is required. The plugins and the terminal version use the system `/usr/bin/python3` (run `xcode-select --install` if it is missing) and Hermes uses its own Python; nothing is compiled, so it works as soon as it is installed.
 
 ## Choose where to see results
 
@@ -68,7 +68,7 @@ hermes plugins install kooleelee/agent-quota --enable
 ```
 
 - Then send **`/acc`**. A running gateway loads the plugin at once; if a terminal session that was already open lacks `/acc`, start a new one. If the install output asks for a gateway restart, the admin can restart when idle. Never interrupt active work.
-- After an install or update, the plugin compiles the program in the background, usually in 30–60 seconds; the first build in a Hermes profile also fills a Swift module cache and takes about 2–3 minutes. An `/acc` sent before it finishes waits up to 30 seconds, then replies that it is still compiling; send it again a little later. Later runs only query. Hermes updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`.
+- It works right after an install or update; nothing is compiled. Hermes updates the plugin daily (`hermes plugins auto-update`), or run `hermes plugins update agent-quota`.
 - For WhatsApp or Telegram, use the Mac and profile running the gateway.
 - A pre-existing quick command or legacy `hermes-acc` plugin directory skips registration, with no automatic migration.
 - Agent Quota is also listed in the Hermes plugin catalog, but catalog versions update only after review and may lag behind; prefer the command above.
@@ -83,7 +83,7 @@ claude plugin install agent-quota@agent-quota
 ```
 
 - Or type `/plugin install agent-quota --marketplace kooleelee/agent-quota` in Claude Code. The default scope is user-wide; add `--scope project` or `--scope local` for one project.
-- Start a new session and send **`/acc`**. The first session after an install or update starts compiling the program in the background, usually for 30–60 seconds; the first installation also fills a Swift module cache and takes about 2–3 minutes. If you send `/acc` before it finishes, Claude Code shows a progress message saying it may be compiling; later runs only query. The binary is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
+- Start a new session and send **`/acc`**; nothing is compiled. Claude Code shows a progress message while it queries. Python bytecode is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
 - Options: `/acc zh` or `/acc en` for language, `/acc monospace` or `/acc chat` for layout. The terminal defaults to monospace; the desktop app and IDEs default to chat.
 - Claude Code marks the report as a blocked prompt: the desktop app shows it in a hook warning card, and the terminal prints `UserPromptExpansion operation blocked by hook:` above it. It means the local hook handled the command and nothing reached the model.
 - The plugin and the `acc` MCP server are independent; keep the MCP server if you want the model to query quota during a conversation.
@@ -100,7 +100,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already built, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or another `agent-quota` or `acc` in the same version directory. Running without arguments shows terminal instructions. It says when it starts compiling. A build usually takes 30–60 seconds; the first build for each target also fills a Swift module cache and takes about 2–3 minutes. It puts the executable at `~/.local/share/agent-quota/<target>/2.7.0/agent-quota`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already installed, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or an existing version directory. Running without arguments shows terminal instructions. Installing takes a few seconds: the program (a Python launcher and the `agent_quota` package, with precompiled bytecode) goes to `~/.local/share/agent-quota/<target>/3.0.0/`, entry point `agent-quota` there, run by the system `/usr/bin/python3`. It does not edit client settings.
 - Select exactly one target. The installer refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -119,7 +119,7 @@ bash install.command --target openmausbot
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/2.7.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.0.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -138,8 +138,8 @@ agent-quota --version
 
 - Hermes plugin: `hermes plugins update agent-quota` or `hermes plugins remove agent-quota`. These commands do not manage legacy plugin IDs or quick commands.
 - Claude Code plugin: run `claude plugin marketplace update agent-quota`, then `claude plugin update agent-quota@agent-quota`; remove with `claude plugin uninstall agent-quota@agent-quota`. Updates arrive only when the version changes.
-- MCP / CLI: the installer reports other versions of the same target and leaves them in place. It refuses to write if `acc` or `agent-quota` already exists in the same version directory. Build the next release separately. Switch only the selected client after checking its new path, keep the previous binary for rollback and do not register two copies in one client. A previous binary may be shared by several clients; do not remove it to set up another app. Disconnect the entry before removing an unused target/version directory.
-- Legacy Hermes quick command: find the program it runs with `hermes config get quick_commands.acc`, then run `bash install.command --update-binary <program path>` in the checkout. The installer confirms it is Agent Quota, replaces it in place and keeps `<program path>.v<old version>`; it prints the rollback command. Do not install a second copy as a plugin.
+- MCP / CLI: the installer reports other versions of the same target and leaves them in place. It refuses to write if the same version directory already exists. Each release goes to its own directory. Switch only the selected client after checking its new path, keep the previous binary for rollback and do not register two copies in one client. A previous binary may be shared by several clients; do not remove it to set up another app. Disconnect the entry before removing an unused target/version directory.
+- Legacy Hermes quick command: find the program it runs with `hermes config get quick_commands.acc`, then run `bash install.command --update-binary <program path>` in the checkout. The installer confirms it is Agent Quota, installs the new version in `~/.local/share/agent-quota/cli/<version>/`, replaces the program with a launcher for that directory (keep the directory) and keeps `<program path>.v<old version>`; it prints the rollback command. Do not install a second copy as a plugin.
 
 ## Privacy, cost and limits
 
@@ -165,20 +165,20 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 - **Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and render independently by language and layout. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
 - Invalid `language` or `layout` values and unknown input fields return an `acc_usage` tool result with `isError: true` without running a query. Unknown tools and malformed requests still return protocol errors.
 - **Timeouts:** 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis.
-- **Build location:** Hermes builds in the active profile’s `cache/agent-quota`; the Claude Code plugin builds in `cache` under its directory in `~/.claude/plugins/data/`. After a successful run, it tries to retain the current and one recent binary without touching standalone installations. The background build after an install or update only compiles: it runs no query and removes nothing.
-- **Swift build cache:** Each MCP or CLI target reuses compiled modules across versions in `~/.local/share/agent-quota/<target>/swift-modules`. Hermes uses `cache/agent-quota/swift-modules` in the active profile, and the Claude Code plugin uses `cache/swift-modules` in its plugin data directory (`${CLAUDE_PLUGIN_DATA}`). These private directories are not shared across clients and do not store quota or login data. The installer leaves caches in place. When removing a target, you may remove its `swift-modules` directory once no build is running.
+- **How it runs:** Agent Quota is a Python program using only the standard library (Python 3.9+, with ICU, CoreFoundation and CFNetwork through ctypes), always started with `-I -X utf8`. Hermes runs the program in the plugin directory with its own Python; the Claude Code plugin and the MCP / terminal versions use `/usr/bin/python3`.
+- **Cache location:** Hermes caches bytecode in the active profile’s `cache/agent-quota/pycache`, the Claude Code plugin in `cache/pycache` in its plugin data directory (`${CLAUDE_PLUGIN_DATA}`). Nothing is cached when the folder is unsafe (not yours, or writable by others). The cache holds no quota or login data. Swift programs and `swift-modules` (about 100 MB) left there by versions before 3.0 are deleted after the first successful query; older MCP / terminal version directories stay until you remove them.
 - Configuration and protocol support do not imply end-to-end tests in every app.
 
 ## Local development
 
-The repository directory is `agent-quota`. Swift sources live in `Sources/`, with the entry point `AgentQuota` in `Sources/AgentQuota.swift`; tests live in `Tests/`. The root holds only the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
+The repository directory is `agent-quota`. The program lives in `agent_quota/` (entry point `agent_quota/cli.py`, launcher `agent-quota`); tests live in `Tests/`. The root also holds the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. [docs/development.md](docs/development.md) covers the layout, conventions and the behaviour kept from the Swift versions. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
-The offline suite covers a real installer build, Swift parsing and rendering, the Hermes adapter, the Claude Code hook, CLI, MCP, and deterministic property-based tests for historical fixes and invariants (`Tests/PropertyTests.swift`, `Tests/test_properties.py`). It skips the optional Python SDK test by default.
+The offline suite covers the installer, parsing and rendering, the Hermes adapter, the Claude Code hook, CLI, MCP, and deterministic property-based tests for historical fixes and invariants. By default it skips the optional Python SDK test and the byte-for-byte comparison with the frozen Swift 2.7.0 reference in `Tests/reference/` (needs Swift 6; set `AGENT_QUOTA_PARITY_TEST=1`).
 
-Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples and `.claude-plugin/plugin.json`. The installer, Hermes and tests share `build_support.py`, which generates Swift version and timeout constants in a temporary directory.
+Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples, `.claude-plugin/plugin.json` and `agent_quota/constants.py`.
 
 ```bash
-AGENT_QUOTA_BUILD_TEST=1 python3 -B -m unittest discover -v -s Tests
+python3 -B -m unittest discover -v -s Tests
 ```
 
-For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `Tests/test_runtime.py` runs `Tests/test_mcp.py` with a dedicated test build and fixture CLIs, not real quotas. Running `Tests/test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to a production binary makes live queries; confirm permission and cost implications first.
+For full verification use Python 3.10+ with the `mcp` SDK (tested with 2.3.0) and add `AGENT_QUOTA_SDK_TEST=1` before `python3`. A missing SDK then fails the run. `Tests/test_runtime.py` runs `Tests/test_mcp.py` with a fixture program and fixture CLIs, not real quotas. Running `Tests/test_mcp.py` directly with `AGENT_QUOTA_SERVER` pointing to an installed program makes live queries; confirm permission and cost implications first.

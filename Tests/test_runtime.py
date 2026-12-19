@@ -1,4 +1,4 @@
-"""Offline CLI/MCP integration. The fixture build never searches for installed CLIs."""
+"""Offline CLI/MCP integration. In fixture mode the program never searches for installed CLIs."""
 import json
 import os
 import shlex
@@ -8,24 +8,39 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from build_support import VERSION, compile_swift
+from build_support import VERSION
+
+PYTHON = os.environ.get('AGENT_QUOTA_TEST_PYTHON', '/usr/bin/python3')
+# Fixture mode is reachable only through this test launcher: CLIs come from the launcher's folder.
+LAUNCHER = '''#!{python} -I -X utf8
+import sys
+sys.path.insert(0, {package!r})
+from agent_quota.cli import main
+sys.exit(main(sys.argv[1:], fixtures=True))
+'''
 
 
-@unittest.skipUnless(sys.platform == "darwin", "macOS Swift runtime")
+def fixture_program(path, python=PYTHON):
+    path.write_text(LAUNCHER.format(python=python, package=str(ROOT)))
+    path.chmod(0o700)
+    return path
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS runtime")
 class RuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory(prefix='quota offline ')
         cls.addClassCleanup(temp.cleanup)
         cls.folder = Path(temp.name).resolve()
-        cls.binary = cls.folder/'agent-quota'
+        cls.binary = fixture_program(cls.folder/'agent-quota')
         cls.env = dict(HOME=str(cls.folder), TMPDIR=str(cls.folder), PATH='/usr/bin:/bin', LANG='en_US.UTF-8')
-        compile_swift(cls.binary, cls.folder, mode='fixtures')
-        # Fail before the first query if this isn't the offline binary.
+        # Fail before the first query if this isn't the offline program.
         version = subprocess.check_output([cls.binary,'--version'],env=cls.env,text=True)
         if version.strip() != f'Agent Quota {VERSION} [offline]':
             raise RuntimeError('Expected offline build')
@@ -417,10 +432,32 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
                        env=dict(os.environ, AGENT_QUOTA_SERVER=str(self.binary)))
         self.assertEqual(self.log.read_text().count('-p /usage'),2)
 
-    def test_swift(self):
-        binary = self.folder/'unit-tests'
-        compile_swift(binary, self.folder, mode='unit')
-        subprocess.run([binary],check=True,timeout=30)
+
+
+class ProcessTests(unittest.TestCase):
+    """run_one_shot: the timeout covers the whole run, including a child that outlives its output."""
+
+    def run_script(self, script, timeout):
+        sys.path.insert(0, str(ROOT))
+        from agent_quota import process
+        start = time.monotonic()
+        try:
+            result = process.run_one_shot('/bin/sh', ['-c', script], {'PATH': '/usr/bin:/bin'}, timeout)
+        except process.ProcessRunnerError as error:
+            return error.reason, time.monotonic() - start
+        return result, time.monotonic() - start
+
+    def test_child_that_closes_its_output_still_times_out(self):
+        for script in ('echo hi; exec >&- 2>&-; sleep 30', "exec >&- 2>&-; trap '' TERM; sleep 30"):
+            with self.subTest(script=script):
+                outcome, elapsed = self.run_script(script, 1.0)
+                self.assertEqual(outcome, 'timeout')
+                self.assertLess(elapsed, 5)
+
+    def test_child_that_exits_after_closing_its_output(self):
+        result, elapsed = self.run_script('echo hi; exec >&- 2>&-; sleep 0.3', 5.0)
+        self.assertEqual((result.exit_code, result.stdout), (0, b'hi\n'))
+        self.assertLess(elapsed, 4)
 
 
 if __name__ == '__main__':

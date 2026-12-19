@@ -1,6 +1,6 @@
 """Foundation's TimeZone as ClaudeCodeProvider uses it, through the ICU in libicucore (the same data).
 
-Probed against Swift (py/README.md, "Foundation behaviour"):
+Probed against Swift (docs/development.md, "Foundation behaviour"):
 - `TimeZone(identifier:)` takes "GMT" or "UTC" with an optional offset (+8, -05:30, +0530, +1.30,
   at most 18 hours) as a fixed zone, otherwise an ICU system zone ID, case-sensitive ("BST" is ICU's
   Asia/Dhaka, "Factory" is accepted, "Etc/Unknown" is not);

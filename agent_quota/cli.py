@@ -1,4 +1,4 @@
-"""Port of Sources/AgentQuota.swift: arguments, the concurrent query and the printed report."""
+"""Port of the 2.x Swift Tests/reference/AgentQuota.swift: arguments, the concurrent query and the printed report."""
 import os
 import signal
 import sys

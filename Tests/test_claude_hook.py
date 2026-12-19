@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -19,16 +20,13 @@ build_spec.loader.exec_module(build)
 
 class StubRuntime:
     def __init__(self, language='en', report='report'):
-        self.language, self.report, self.calls, self.environ, self.prebuilt = language, report, [], None, []
-
-    def prebuild(self, cache):
-        self.prebuilt.append(cache)
+        self.language, self.report, self.calls, self.environ = language, report, [], None
 
     def _language(self, preference, environ=None):
         self.environ = environ
         return self.language
 
-    def run_cached(self, cache, args, *, chinese):
+    def run_report(self, cache, args, *, chinese):
         self.calls.append((cache, args, chinese))
         return self.report
 
@@ -73,11 +71,17 @@ class HookTests(unittest.TestCase):
         self.assertEqual(len(runtime.calls), 1)
 
     def test_invalid_input_never_queries(self):
-        for args, data, text in [('fr', '/data', 'Usage'), ('', '', 'data directory'), ('', 'relative', 'data directory')]:
+        for args in ('fr', 'zh en', '--mcp'):
             runtime = StubRuntime()
-            reason = json.loads(hook.answer(event(args=args), data, {}, runtime))['reason']
-            self.assertIn(text, reason)
+            reason = json.loads(hook.answer(event(args=args), '/data', {}, runtime))['reason']
+            self.assertIn('Usage', reason)
             self.assertEqual(runtime.calls, [])
+
+    def test_without_data_folder_runs_without_cache(self):
+        for data in ('', 'relative'):
+            runtime = StubRuntime()
+            self.assertEqual(json.loads(hook.answer(event(), data, {}, runtime))['reason'], 'report')
+            self.assertEqual(runtime.calls, [(None, ['en', '--layout', 'chat'], False)])
         runtime = StubRuntime(language='zh')
         self.assertIn('用法', json.loads(hook.answer(event(args='x'), '/data', {}, runtime))['reason'])
 
@@ -92,15 +96,26 @@ class HookTests(unittest.TestCase):
         reason = json.loads(hook.answer(event(), '/data', {}, StubRuntime(report='')))['reason']
         self.assertIn('no output', reason)
 
-    def run_script(self, stdin, *args):
-        return subprocess.run(['/usr/bin/python3', '-I', '-B', str(ROOT/'claude_hook.py'), *args],
-                              input=stdin, capture_output=True, text=True, timeout=30, cwd='/')
+    def run_script(self, stdin, *args, env=None):
+        # The command line from hooks/hooks.json, so its interpreter flags are tested too.
+        (entry,) = json.loads((ROOT/'hooks'/'hooks.json').read_text(encoding='utf-8'))['hooks']['UserPromptExpansion']
+        command = entry['hooks'][0]['command'].replace('${CLAUDE_PLUGIN_ROOT}', str(ROOT)).replace('"${CLAUDE_PLUGIN_DATA}"', '')
+        return subprocess.run([*shlex.split(command), *args], input=stdin, capture_output=True, text=True, timeout=30,
+                              cwd='/', env=env)
 
-    def test_script_loads_real_adapter_without_building(self):
-        # A relative data path is refused before any build or query.
-        result = self.run_script(json.dumps(event()), 'relative')
+    def test_script_loads_real_adapter(self):
+        result = self.run_script(json.dumps(event(args='fr')), '/data')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('data directory', json.loads(result.stdout)['reason'])
+        self.assertIn('Usage', json.loads(result.stdout)['reason'])
+
+    def test_script_starts_under_locales_without_a_codeset(self):
+        # Python 3.9 stops before running any code under LANG=zh_CN unless it runs with -X utf8.
+        for lang in ('zh_CN', 'en_US', 'de_DE', 'C', 'zh_CN.UTF-8'):
+            with self.subTest(lang=lang):
+                result = self.run_script(json.dumps(event(args='x')), '/data', env={'PATH': '/usr/bin:/bin', 'LANG': lang})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                reason = json.loads(result.stdout)['reason']
+                self.assertIn('用法' if lang.startswith('zh') else 'Usage', reason)
 
     def test_language_uses_given_environment(self):
         runtime = StubRuntime()
@@ -120,26 +135,14 @@ class HookTests(unittest.TestCase):
             hook.main()
         self.assertEqual(seen, ['/plugin-data'])
 
-    def test_session_start_prebuilds_silently(self):
-        runtime = StubRuntime()
+    def test_session_start_prints_nothing(self):
+        # Hook configs from before 3.0 also sent SessionStart; its output would reach Claude's context.
         start = {'hook_event_name': 'SessionStart', 'source': 'startup'}
-        for item, data in ((start, '/data'), (start, 'relative'), (start, ''), (event(), '/data')):
-            hook.prebuild(item, data, runtime)
-        self.assertEqual(runtime.prebuilt, [Path('/data/cache')])
+        runtime = StubRuntime()
         self.assertEqual(hook.answer(start, '/data', {}, runtime), '')
         self.assertEqual(runtime.calls, [])
-        # SessionStart output would reach Claude's context: print nothing, even on failure.
-        result = self.run_script(json.dumps(start), 'relative')
+        result = self.run_script(json.dumps(start), '/data')
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
-        from unittest.mock import patch
-        import contextlib
-        import io
-        printed = io.StringIO()
-        with patch.object(hook, 'prebuild', side_effect=RuntimeError()), \
-                patch.object(sys, 'argv', ['claude_hook.py', '/data']), \
-                patch.object(sys, 'stdin', io.StringIO(json.dumps(start))), contextlib.redirect_stdout(printed):
-            hook.main()
-        self.assertEqual(printed.getvalue(), '')
 
     def test_script_ignores_bad_input(self):
         for stdin in ('', 'not json', json.dumps(event('other'))):
@@ -162,24 +165,18 @@ class ManifestTests(unittest.TestCase):
 
     def test_hook_cannot_fall_through_to_the_model(self):
         entries = self.load('hooks', 'hooks.json')['hooks']
-        self.assertEqual(set(entries), {'UserPromptExpansion', 'SessionStart'})
+        self.assertEqual(set(entries), {'UserPromptExpansion'})
         (entry,) = entries['UserPromptExpansion']
         self.assertEqual(set(entry['matcher'].split('|')), set(hook.COMMANDS))
         (command,) = entry['hooks']
         self.assertEqual(command['onFailure'], 'block')
-        self.assertGreaterEqual(command['timeout'], build.BUILD_TIMEOUT + build.QUERY_TIMEOUT + 5)
-        self.assertIn('/usr/bin/python3 -I -B', command['command'])
+        # The adapter allows QUERY_TIMEOUT + 15 s for the program; the hook must outlast it.
+        self.assertGreaterEqual(command['timeout'], build.QUERY_TIMEOUT + 20)
+        self.assertIn('/usr/bin/python3 -I -B -X utf8 ', command['command'])
         self.assertIn('${CLAUDE_PLUGIN_ROOT}/claude_hook.py', command['command'])
         # Shown while the hook runs: one line, at most 80 characters.
         self.assertLessEqual(len(command['statusMessage']), 80)
         self.assertNotIn('\n', command['statusMessage'])
-        # A new session only starts a detached build and must never delay or block the session.
-        (start,) = entries['SessionStart']
-        self.assertEqual(set(start['matcher'].split('|')), {'startup', 'resume'})
-        (prebuild,) = start['hooks']
-        self.assertEqual(prebuild['command'], command['command'])
-        self.assertLessEqual(prebuild['timeout'], 30)
-        self.assertNotIn('onFailure', prebuild)
 
     def test_skill_is_user_only(self):
         text = (ROOT/'skills'/'acc'/'SKILL.md').read_text(encoding='utf-8')

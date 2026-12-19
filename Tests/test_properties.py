@@ -16,9 +16,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_support
 import claude_hook
 import install_agent_quota
+from test_runtime import fixture_program
 
 SEED = 0x5EED2026
 
@@ -82,7 +84,7 @@ class PropLanguageAndHookTests(unittest.TestCase):
         self.assertEqual(claude_hook.parse(None), (None, None))
 
         # 250 random valid & invalid hook invocations: /acc MUST always block and suppress prompt
-        fake_rt = SimpleNamespace(_language=ADAPTER._language, run_cached=lambda cache, args, chinese: f'REPORT:{args}:{chinese}')
+        fake_rt = SimpleNamespace(_language=ADAPTER._language, run_report=lambda cache, args, chinese: f'REPORT:{args}:{chinese}')
         for _ in range(250):
             lang = rng.choice([None, 'zh', 'en', 'ZH', 'EN'])
             lay = rng.choice([None, 'chat', 'monospace', 'CHAT', 'MONOSPACE'])
@@ -108,7 +110,7 @@ class PropLanguageAndHookTests(unittest.TestCase):
                 self.assertIs(payload['hookSpecificOutput']['suppressOriginalPrompt'], True)
                 self.assertIn('REPORT:', payload['reason'])
 
-                # Malformed args or relative data dir -> STILL blocks with suppressOriginalPrompt, never leaks to model
+                # Malformed args -> STILL blocks with suppressOriginalPrompt, never leaks to model
                 bad_arg = rng.choice([False, 0, [], {}, '--layout', '--layout bogus', 'zh zh', 'chat monospace', f'unknown-{rng.randint(1,999)}'])
                 bad_data = rng.choice(['', 'relative/path', td])
                 out2 = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': cmd, 'command_args': bad_arg},
@@ -122,23 +124,19 @@ class PropLanguageAndHookTests(unittest.TestCase):
             other = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': 'other', 'command_args': ''}, '/tmp', {}, runtime=fake_rt)
             self.assertEqual(other, '')
 
-        # SessionStart silently prebuilds without stdout
-        called = []
-        rt_pb = SimpleNamespace(prebuild=lambda p: called.append(p))
-        claude_hook.prebuild({'hook_event_name': 'SessionStart'}, '/tmp/aq-data', runtime=rt_pb)
-        self.assertEqual(called, [Path('/tmp/aq-data/cache')])
+        # SessionStart (hook configs before 3.0) prints nothing and runs nothing
+        self.assertEqual(claude_hook.answer({'hook_event_name': 'SessionStart'}, '/tmp/aq-data', {}, runtime=fake_rt), '')
 
 
 class PropAdapterTests(unittest.TestCase):
-    """Modules 8.1, 8.2, 8.4: Cache security, lock error separation, pruning & live build_support reload."""
+    """Module 8.1: unsafe cache folders never receive bytecode; only Swift leftovers are ever deleted."""
 
-    def test_prop_unsafe_cache_entries_rejected_and_separated_from_toolchain_error(self):
+    def test_prop_unsafe_cache_never_written(self):
         if sys.platform != 'darwin':
             self.skipTest('macOS only')
-        rng = random.Random(SEED + 3)
-        for kind in ('symlink_dir', 'group_writable_dir', 'world_writable_dir', 'file_as_dir'):
+        for kind in ('symlink_dir', 'group_writable_dir', 'world_writable_dir', 'file_as_dir', 'shared_parent'):
             with tempfile.TemporaryDirectory() as td:
-                root = Path(td)
+                root = Path(td) / 'home'; root.mkdir(mode=0o700)
                 cache = root / 'cache'
                 if kind == 'symlink_dir':
                     real = root / 'real'; real.mkdir(mode=0o700); cache.symlink_to(real)
@@ -146,45 +144,55 @@ class PropAdapterTests(unittest.TestCase):
                     cache.mkdir(mode=0o700); os.chmod(cache, 0o720)
                 elif kind == 'world_writable_dir':
                     cache.mkdir(mode=0o700); os.chmod(cache, 0o702)
-                else:
+                elif kind == 'file_as_dir':
                     cache.write_text('not a dir')
-                msg = ADAPTER.run_cached(cache, ['en'], chinese=False)
-                self.assertIn('cache folder', msg, f'kind={kind} msg={msg!r}')
-                self.assertNotIn('xcode-select', msg)
+                else:
+                    os.chmod(root, 0o770)
+                result = SimpleNamespace(stdout='report', stderr='', returncode=0)
+                with mock.patch.object(ADAPTER.subprocess, 'run', return_value=result) as run:
+                    self.assertEqual(ADAPTER.run_report(cache, ['en'], chinese=False), 'report')
+                command = run.call_args.args[0]
+                self.assertIn('-B', command, kind)
+                self.assertFalse(any('pycache_prefix' in part for part in command), kind)
+                self.assertFalse((cache / 'pycache').exists() if cache.is_dir() and not cache.is_symlink() else False, kind)
+                if kind == 'symlink_dir':
+                    self.assertEqual(list((root / 'real').iterdir()), [])
 
-        # Busy lock -> _CacheBusy, never toolchain error
-        import fcntl
-        with tempfile.TemporaryDirectory() as td:
-            cache = Path(td) / 'cache'; cache.mkdir(mode=0o700)
-            fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                msg = ADAPTER.run_cached(cache, ['zh'], chinese=True, build_timeout=-5)
-                self.assertIn('正忙', msg)
-                self.assertNotIn('xcode-select', msg)
-            finally:
-                os.close(fd)
-
-        # _prune preserves current + newest 1 hex rollback + all non-hex files
-        for _ in range(25):
+    def test_prop_remove_swift_cache_only_touches_swift_leftovers(self):
+        rng = random.Random(SEED + 3)
+        for _ in range(40):
             with tempfile.TemporaryDirectory() as td:
                 cache = Path(td) / 'cache'; cache.mkdir(mode=0o700)
-                n_old = rng.randint(2, 8)
-                hex_names = [f'{i:064x}' for i in range(n_old + 1)]
-                cur = cache / hex_names[0]
-                cur.write_bytes(b'cur'); os.chmod(cur, 0o700)
-                mtimes = {}
-                for idx, h in enumerate(hex_names[1:], 1):
-                    p = cache / h; p.write_bytes(b'old'); os.chmod(p, 0o700)
-                    t = 1_700_000_000 + rng.randint(1, 100_000) * 10 + idx
-                    os.utime(p, (t, t)); mtimes[h] = t
-                keep_non_hex = cache / 'notes.txt'; keep_non_hex.write_text('keep')
-                ADAPTER._prune(cur)
-                self.assertTrue(cur.exists())
-                self.assertTrue(keep_non_hex.exists())
-                newest_old = max(mtimes, key=mtimes.get)
-                survivors = {p.name for p in cache.iterdir() if re.fullmatch('[0-9a-f]{64}', p.name)}
-                self.assertEqual(survivors, {cur.name, newest_old})
+                outside = Path(td) / 'outside'; outside.mkdir()
+                (outside / 'keep').write_text('keep')
+                removed, kept = [], []
+                for i in range(rng.randint(1, 12)):
+                    kind = rng.choice(['hex_file', 'hex_dir', 'hex_link', 'short_hex', 'upper_hex', 'modules_dir', 'modules_link', 'other'])
+                    name = f'{rng.getrandbits(256):064x}'
+                    if kind == 'hex_file':
+                        path = cache / name; path.write_bytes(b'old'); removed.append(path)
+                    elif kind == 'hex_dir':
+                        path = cache / name; path.mkdir(); kept.append(path)
+                    elif kind == 'hex_link':
+                        path = cache / name; path.symlink_to(outside / 'keep'); kept.append(path)
+                    elif kind == 'short_hex':
+                        path = cache / name[:63]; path.write_bytes(b'x'); kept.append(path)
+                    elif kind == 'upper_hex':
+                        path = cache / name.upper(); path.write_bytes(b'x'); kept.append(path)
+                    elif kind == 'modules_dir' and not os.path.lexists(cache / 'swift-modules'):
+                        path = cache / 'swift-modules'; (path / 'nested').mkdir(parents=True)
+                        (path / 'nested' / 'x.pcm').write_bytes(b'x'); (path / 'link').symlink_to(outside); removed.append(path)
+                    elif kind == 'modules_link' and not os.path.lexists(cache / 'swift-modules'):
+                        path = cache / 'swift-modules'; path.symlink_to(outside); kept.append(path)
+                    else:
+                        path = cache / f'notes-{i}.txt'; path.write_text('keep'); kept.append(path)
+                ADAPTER.remove_swift_cache(cache)
+                for path in removed:
+                    self.assertFalse(os.path.lexists(path), path.name)
+                for path in kept:
+                    self.assertTrue(os.path.lexists(path), path.name)
+                self.assertTrue((outside / 'keep').exists())
+        ADAPTER.remove_swift_cache(Path('/nonexistent/aq-cache'))  # missing folder: no error
 
 
 class PropInstallerTests(unittest.TestCase):
@@ -264,7 +272,7 @@ class PropInstallerTests(unittest.TestCase):
                     data = Path(p).read_bytes()
                     if b'OLD_BIN_' in data:
                         return '2.0.1'
-                    if b'NEW_BIN_' in data:
+                    if b'NEW_BIN_' in data or data.startswith(b'#!/usr/bin/python3 '):
                         return None if (fail_point == 'post_check' and Path(p) == target) else build_support.VERSION
                     return None
 
@@ -286,7 +294,8 @@ class PropInstallerTests(unittest.TestCase):
                      mock.patch.object(os, 'replace', side_effect=wrap_replace):
                     if fail_point == 'ok':
                         install_agent_quota.update_binary(target, dry_run=False)
-                        self.assertIn(b'NEW_BIN_', target.read_bytes())
+                        self.assertTrue(target.read_bytes().startswith(b'#!/usr/bin/python3 -I -X utf8\n'))
+                        self.assertIn(repr(str(built_dir)).encode(), target.read_bytes())
                         self.assertTrue((old_dir / 'agent-quota.v2.0.1').exists())
                     else:
                         with self.assertRaises((OSError, SystemExit)):
@@ -303,32 +312,24 @@ class PropInstallerTests(unittest.TestCase):
                 d = Path(td)
                 (d / 'plugin.yaml').write_text(bad_yaml)
                 (d / 'build_support.py').write_bytes((ROOT / 'build_support.py').read_bytes())
+                (d / 'agent_quota').mkdir()
+                (d / 'agent_quota' / 'constants.py').write_bytes((ROOT / 'agent_quota' / 'constants.py').read_bytes())
                 with self.assertRaises(ValueError):
                     import runpy
                     runpy.run_path(str(d / 'build_support.py'))
 
 
-@unittest.skipUnless(sys.platform == 'darwin', 'macOS Swift runtime')
-class PropNativeRuntimeTests(unittest.TestCase):
-    """Modules 1-7 native Swift property tests, cross-language parity, CLI grammar, MCP & config isolation."""
+@unittest.skipUnless(sys.platform == 'darwin', 'macOS runtime')
+class PropProgramTests(unittest.TestCase):
+    """Modules 1, 6, 7 through the fixture program: language parity with the adapter, CLI grammar, MCP and config isolation."""
 
     @classmethod
     def setUpClass(cls):
-        temp = tempfile.TemporaryDirectory(prefix='aq prop native ')
+        temp = tempfile.TemporaryDirectory(prefix='aq prop program ')
         cls.addClassCleanup(temp.cleanup)
         cls.folder = Path(temp.name).resolve()
-        cls.binary = cls.folder / 'agent-quota'
-        cls.prop_bin = cls.folder / 'prop-tests'
+        cls.binary = fixture_program(cls.folder / 'agent-quota')
         cls.env = {'HOME': str(cls.folder), 'TMPDIR': str(cls.folder), 'PATH': '/usr/bin:/bin', 'LANG': 'en_US.UTF-8'}
-        # Single module cache shared between fixture CLI/MCP binary and Swift PropertyTests binary
-        build_support.compile_swift(cls.binary, cls.folder, mode='fixtures')
-        modules = build_support.module_cache(cls.folder, create=True)
-        with tempfile.TemporaryDirectory(dir=cls.folder) as stage:
-            env = {'PATH': '/usr/bin:/bin', 'HOME': str(Path.home()), 'TMPDIR': stage, 'CLANG_MODULE_CACHE_PATH': str(modules)}
-            subprocess.run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '6', '-O', '-wmo', '-module-cache-path', modules,
-                            *build_support.COMMON, ROOT / 'Tests' / 'PropertyTests.swift', build_support.generate_version(stage), '-o', cls.prop_bin],
-                           check=True, capture_output=True, cwd=ROOT, env=env, timeout=build_support.BUILD_TIMEOUT)
-        cls.prop_bin.chmod(0o700)
         # Fast minimal fixtures (including codex so CODEX_HOME config validation executes)
         for name, out in (
             ('claude', '{"num_turns":0,"local_command":"usage","result":"Current session: 10% used"}'),
@@ -341,12 +342,7 @@ class PropNativeRuntimeTests(unittest.TestCase):
         codex.write_text("#!/bin/sh\nprintf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"rateLimits\":{\"primary\":{\"usedPercent\":10,\"windowDurationMins\":300}}}}\\n'\n")
         codex.chmod(0o700)
 
-    def test_prop_swift_core_all_modules(self):
-        proc = subprocess.run([str(self.prop_bin)], capture_output=True, text=True, timeout=60)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn('ALL SWIFT PROPERTY TESTS PASSED', proc.stdout)
-
-    def test_prop_cross_language_equivalence_python_vs_swift(self):
+    def test_prop_language_equivalence_adapter_vs_program(self):
         rng = random.Random(SEED + 6)
         samples = [
             ('zh', {'LANG': 'en_US.UTF-8'}), ('en', {'LC_ALL': 'zh_CN.UTF-8'}),
@@ -365,8 +361,8 @@ class PropNativeRuntimeTests(unittest.TestCase):
             py_lang = ADAPTER._language(pref, env)
             args = [str(self.binary), '--layout', 'monospace'] if pref is None else [str(self.binary), pref, '--layout', 'monospace']
             out = subprocess.check_output(args, env=env, text=True, timeout=10)
-            swift_lang = 'zh' if out.startswith('剩余额度') else 'en'
-            self.assertEqual(swift_lang, py_lang, f'Divergence for pref={pref!r} overrides={overrides!r}')
+            program_lang = 'zh' if out.startswith('剩余额度') else 'en'
+            self.assertEqual(program_lang, py_lang, f'Divergence for pref={pref!r} overrides={overrides!r}')
 
     def test_prop_cli_argument_grammar(self):
         valid = [

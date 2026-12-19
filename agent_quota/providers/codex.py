@@ -1,4 +1,4 @@
-"""Port of Sources/Core/CodexProvider.swift: one `codex app-server --stdio` JSON-RPC session."""
+"""Port of the 2.x Swift Tests/reference/Core/CodexProvider.swift: one `codex app-server --stdio` JSON-RPC session."""
 import math
 
 from .. import environment, models, process

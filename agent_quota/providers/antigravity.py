@@ -1,4 +1,4 @@
-"""Port of Sources/Core/AntigravityProvider.swift: `agy usage --json`, Gemini groups only."""
+"""Port of the 2.x Swift Tests/reference/Core/AntigravityProvider.swift: `agy usage --json`, Gemini groups only."""
 import bisect
 
 from .. import environment, models, process

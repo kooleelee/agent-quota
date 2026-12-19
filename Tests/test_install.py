@@ -35,7 +35,7 @@ class InstallTests(unittest.TestCase):
         env = dict(HOME=str(self.home), HERMES_HOME=str(self.home/'.hermes'),
                    PATH=str(self.home)+':/usr/bin:/bin',TMPDIR=tempfile.gettempdir())
         return subprocess.run(['/bin/bash',str(ROOT/'install.command'),*args],env=env,
-                              capture_output=True,text=True,timeout=700)  # Above PREBUILD_TIMEOUT: a cold build
+                              capture_output=True,text=True,timeout=120)
 
     def test_release_metadata(self):
         self.assertIn('version: '+VERSION,(ROOT/'plugin.yaml').read_text().splitlines())
@@ -48,9 +48,9 @@ class InstallTests(unittest.TestCase):
         import shutil
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
-            for name in ('install_agent_quota.py','install.command','build_support.py'):
-                if (ROOT/name).exists():
-                    shutil.copyfile(ROOT/name,p/name)
+            for name in ('install_agent_quota.py','install.command','build_support.py','agent-quota'):
+                shutil.copyfile(ROOT/name,p/name)
+            shutil.copytree(ROOT/'agent_quota',p/'agent_quota',ignore=shutil.ignore_patterns('__pycache__'))
             (p/'plugin.yaml').write_text('version: 99.0.1\n')
             command = ['/bin/bash',p/'install.command','--target','cli','--dry-run']
             env = dict(HOME=str(self.home),PATH='/usr/bin:/bin')
@@ -64,6 +64,15 @@ class InstallTests(unittest.TestCase):
         self.assertIn('bash install.command --target cli --dry-run', p.stderr)
         self.assertNotIn('install_agent_quota.py', p.stderr)
         self.assertFalse(self.dest.exists())
+
+    def test_starts_under_locales_without_a_codeset(self):
+        # Python 3.9 stops before running any code under LANG=zh_CN unless it runs with -X utf8.
+        for lang in ('zh_CN', 'en_US', 'C'):
+            env = dict(HOME=str(self.home), PATH='/usr/bin:/bin', LANG=lang)
+            p = subprocess.run(['/bin/bash', str(ROOT/'install.command'), '--target', 'cli', '--dry-run'], env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('/cli/'+VERSION+'/agent-quota', p.stdout)
 
     def test_ambiguous(self):
         for args in [(),('--mcp',),('--target','../hermes'),('--target','unknown'),
@@ -125,51 +134,35 @@ class InstallTests(unittest.TestCase):
         self.assertIn('--scope local acc', p.stdout)
         self.assertIn('target project', p.stderr)
 
-    def test_preview_checks_existing_module_cache(self):
-        client = self.dest/'cli'
-        client.mkdir(parents=True)
-        modules = client/'swift-modules'
-        self.assertEqual(self.invoke('--target', 'cli', '--dry-run').returncode, 0)
-        self.assertFalse(modules.exists())
-        modules.symlink_to(self.home)
-        for extra in (['--dry-run'], []):
-            p = self.invoke('--target', 'cli', *extra)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn(str(modules), p.stderr)
-            self.assertEqual(p.stdout, '')
-            self.assertFalse((client/VERSION).exists())
-
-    def test_client_module_cache(self):
+    def test_install_layout(self):
         import install_agent_quota as installer
         from unittest.mock import patch
-        def compile_stub(args, **kwargs):
-            self.assertNotIn('QUOTA_FIXTURES', args)
-            args[-1].touch()
-        with patch.dict(os.environ, HOME=str(self.home)), patch.object(
-                subprocess, 'run', side_effect=compile_stub) as proc:
+        with patch.dict(os.environ, HOME=str(self.home)):
             for client, version in (('cli','1.0.0'), ('cli','1.0.1'), ('mcp','1.0.1')):
-                installer.install(self.dest/client/version/'agent-quota')
-                env = proc.call_args.kwargs['env']
-                modules = self.dest/client/'swift-modules'
-                self.assertEqual(env['CLANG_MODULE_CACHE_PATH'], str(modules))
-                self.assertEqual(modules.stat().st_mode & 0o777, 0o700)
-            modules.chmod(0o755)
-            with self.assertRaises(OSError):
-                installer.install(self.dest/'mcp/1.0.2/agent-quota')
-            self.assertEqual(proc.call_count, 3)
+                binary = self.dest/client/version/'agent-quota'
+                installer.install(binary)
+                folder = binary.parent
+                self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
+                self.assertEqual((folder/'agent_quota'/'cli.py').stat().st_mode & 0o777, 0o600)
+                self.assertTrue(any((folder/'agent_quota'/'__pycache__').glob('cli.*.pyc')), 'not precompiled')
+                self.assertEqual(sorted(x.name for x in folder.iterdir()), ['agent-quota', 'agent_quota'])
+                self.assertEqual([x.name for x in folder.parent.iterdir() if x.name.startswith('.')], [])
+            self.assertEqual(subprocess.check_output([binary, '--version'], text=True), f'Agent Quota {VERSION}\n')
 
-    def test_build_failure(self):
+    def test_install_failure_leaves_nothing(self):
         import install_agent_quota as installer
         from unittest.mock import patch
         dest = self.dest/'cli'/installer.VERSION/'agent-quota'
-        with patch.dict(os.environ, HOME=str(self.home)), patch.object(
-                installer.subprocess, 'run', side_effect=subprocess.CalledProcessError(1,'swiftc')):
+        with patch.dict(os.environ, HOME=str(self.home)), \
+                patch.dict(installer.build, copy_program=lambda folder: (_ for _ in ()).throw(OSError('disk full'))):
             for existing in (False, True):
                 if existing:
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaises(OSError):
                     installer.install(dest)
-                self.assertEqual(dest.parent.exists(), existing)
+                self.assertFalse(dest.parent.exists())
+                self.assertEqual(list(dest.parent.parent.iterdir()), [])
 
     def test_plans(self):
         for target in ['openmausbot','claude-desktop','cursor','vscode','codex','claude-code','mcp','cli','hermes']:
@@ -217,8 +210,7 @@ class InstallTests(unittest.TestCase):
     def test_link(self):
         self.dest.parent.mkdir(parents=True); self.dest.symlink_to(self.home/'.hermes')
         self.assertNotEqual(self.invoke('--target','cli').returncode,0)
-    @unittest.skipUnless(os.environ.get('AGENT_QUOTA_BUILD_TEST') == '1','set AGENT_QUOTA_BUILD_TEST=1 for real Swift build')
-    def test_build(self):
+    def test_install(self):
         old = self.dest/'openmausbot/2.0.1/acc'
         old.parent.mkdir(parents=True)
         old.write_text('keep')
@@ -253,23 +245,36 @@ class InstallTests(unittest.TestCase):
         before = binary.stat()
         again = self.invoke('--target','openmausbot')
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertIn('Already built', again.stderr)
+        self.assertIn('Already installed', again.stderr)
         self.assertEqual(json.loads(again.stdout), json.loads(p.stdout))
         self.assertTrue(os.path.samestat(before, binary.stat()))
-        # A real current program is recognized and left alone.
+
+    def test_update_binary(self):
+        # An older program (a stand-in for a Swift build) is replaced by a launcher for cli/<version>.
         legacy = self.home/'.hermes'/'bin'/'agent-quota'
         legacy.parent.mkdir(mode=0o700)
-        legacy.write_bytes(binary.read_bytes()); legacy.chmod(0o700)
+        old = '#!/usr/bin/python3 -I -X utf8\n# Agent Quota\nprint("Agent Quota 2.0.1")\n'
+        legacy.write_text(old); legacy.chmod(0o700)
+        p = self.invoke('--update-binary', str(legacy))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f'2.0.1 → {VERSION}', p.stderr)
+        backup = legacy.with_name('agent-quota.v2.0.1')
+        self.assertEqual(backup.read_text(), old)
+        self.assertEqual(subprocess.check_output([legacy, '--version'], text=True), f'Agent Quota {VERSION}\n')
+        self.assertIn(str(self.dest/'cli'/VERSION), legacy.read_text())
+        # Now current: left alone.
         p = self.invoke('--update-binary', str(legacy))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f'Already {VERSION}', p.stderr)
-        self.assertEqual(sorted(x.name for x in legacy.parent.iterdir()), ['agent-quota'])
-        legacy.unlink(); legacy.parent.rmdir()
+        self.assertEqual(sorted(x.name for x in legacy.parent.iterdir()), ['agent-quota', 'agent-quota.v2.0.1'])
+        for path in (legacy, backup):
+            path.unlink()
+        legacy.parent.rmdir()
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS installer")
 class UpdateBinaryTests(unittest.TestCase):
-    """In-place update of a legacy program, with version checks and the compiler stubbed."""
+    """In-place update of a legacy program, with version checks and the installation stubbed."""
     OLD = b'\xcf\xfa\xed\xfe old Agent Quota'
     NEW = b'\xcf\xfa\xed\xfe new Agent Quota'
 
@@ -298,7 +303,15 @@ class UpdateBinaryTests(unittest.TestCase):
         binary.write_bytes(self.NEW); binary.chmod(0o700)
 
     def versions(self, after_update=VERSION):
-        return lambda path: {self.OLD: '2.0.1', self.NEW: after_update}.get(Path(path).read_bytes())
+        def version(path):
+            data = Path(path).read_bytes()
+            return '2.0.1' if data == self.OLD else after_update if data == self.NEW or data.startswith(b'#!/usr/bin/python3 ') else None
+        return version
+
+    def assert_launcher(self):
+        text = self.program.read_text()
+        self.assertTrue(text.startswith('#!/usr/bin/python3 -I -X utf8\n'), text)
+        self.assertIn(repr(str(self.built.parent)), text)
 
     def update(self, path=None, dry_run=False, after_update=VERSION):
         from unittest.mock import patch
@@ -309,7 +322,8 @@ class UpdateBinaryTests(unittest.TestCase):
     def test_updates_in_place_with_backup(self):
         self.update()
         backup = self.program.with_name('agent-quota.v2.0.1')
-        self.assertEqual((self.program.read_bytes(), backup.read_bytes()), (self.NEW, self.OLD))
+        self.assertEqual(backup.read_bytes(), self.OLD)
+        self.assert_launcher()
         self.assertEqual(self.program.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.installs, [self.built])
         self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()),
@@ -322,7 +336,7 @@ class UpdateBinaryTests(unittest.TestCase):
         self.installs.clear()
         self.update()
         self.assertEqual(self.installs, [])
-        self.assertEqual(self.program.read_bytes(), self.NEW)
+        self.assert_launcher()
 
     def test_failed_check_restores(self):
         with self.assertRaises(SystemExit):
@@ -347,7 +361,7 @@ class UpdateBinaryTests(unittest.TestCase):
         self.assertEqual(self.program.stat().st_nlink, 1)
         self.assertEqual(sorted(x.name for x in self.program.parent.iterdir()), ['agent-quota'])
         self.update()  # A retry is not blocked by a leftover backup.
-        self.assertEqual(self.program.read_bytes(), self.NEW)
+        self.assert_launcher()
 
     def test_dry_run_changes_nothing(self):
         self.update(dry_run=True)
@@ -378,7 +392,8 @@ class UpdateBinaryTests(unittest.TestCase):
         marker = self.home/'ran'
         script = self.program.with_name('script')
         # Bytes, not text: a str would be UTF-8 encoded and lose the Mach-O magic number.
-        for body in (f'#!/bin/sh\ntouch {marker}\necho Agent Quota 9.9.9\n'.encode(), b'\xcf\xfa\xed\xfe no marker'):
+        for body in (f'#!/bin/sh\ntouch {marker}\necho Agent Quota 9.9.9\n'.encode(), b'\xcf\xfa\xed\xfe no marker',
+                     f'#!/usr/bin/python3 -I\nopen({str(marker)!r}, "w")\n'.encode()):
             script.write_bytes(body); script.chmod(0o700)
             self.assertIsNone(self.installer.program_version(script))
             with self.assertRaises(SystemExit):

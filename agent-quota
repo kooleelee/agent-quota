@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I -X utf8
-"""Agent Quota, Python port: the command-line entry. See py/README.md.
+"""Agent Quota: `agent-quota [zh|en] [--layout chat|monospace]`, or `agent-quota --mcp` for MCP clients.
 
 -X utf8 is required: without it Python 3.9 exits before running any code when LANG names a locale
 without a codeset, such as LANG=en_US or LANG=zh_CN ("nl_langinfo(CODESET) failed").

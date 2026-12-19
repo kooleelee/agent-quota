@@ -1,7 +1,8 @@
 name: Test
 
-# The offline suite: a real Swift 6 build, Swift parsing and rendering, the Hermes adapter,
-# the Claude Code hook, CLI and MCP. Fixture CLIs only; no quotas, logins or secrets.
+# The offline suite: the Python program, the Hermes adapter, the Claude Code hook, the installer,
+# CLI and MCP, then parity with the frozen 2.x Swift build in Tests/reference/.
+# Fixture CLIs only; no quotas, logins or secrets.
 on:
   push:
     branches: ['**']
@@ -18,15 +19,18 @@ concurrency:
 jobs:
   test:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: |
           sw_vers
-          xcrun swiftc --version
           /usr/bin/python3 --version
+          xcrun swiftc --version
       - name: Offline tests
-        env:
-          AGENT_QUOTA_BUILD_TEST: '1'
         run: /usr/bin/python3 -B -m unittest discover -v -s Tests
+      - name: Parity with 2.x
+        env:
+          AGENT_QUOTA_PARITY_TEST: '1'
+          AGENT_QUOTA_SWIFT_CACHE: ${{ runner.temp }}/parity-cache
+        run: /usr/bin/python3 -B -m unittest -v Tests/test_parity.py

@@ -1,4 +1,4 @@
-"""Port of Sources/Core/ClaudeCodeProvider.swift: `claude -p /usage` read without a model call."""
+"""Port of the 2.x Swift Tests/reference/Core/ClaudeCodeProvider.swift: `claude -p /usage` read without a model call."""
 import math
 import os
 import re

@@ -1,4 +1,4 @@
-"""Port of Sources/Core/Models.swift: provider identity, quota values, ASCII helpers, dates, errors
+"""Port of the 2.x Swift Tests/reference/Core/Models.swift: provider identity, quota values, ASCII helpers, dates, errors
 and countdowns. JSON lives in jsonvalue.py, the text sanitizer in text.py."""
 import math
 import re

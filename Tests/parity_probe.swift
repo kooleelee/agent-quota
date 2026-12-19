@@ -1,5 +1,5 @@
-// Parity probe for Tests/test_parity.py: runs the real Swift functions (compiled with Sources/Core and
-// Format.swift) on a corpus and prints one canonical line per item, which the Python port must match.
+// Parity probe for Tests/test_parity.py: runs the reference Swift functions (Tests/reference/Core and
+// Format.swift) on a corpus and prints one canonical line per item, which the Python program must match.
 // Usage: parity-probe <mode> <corpus>. Each corpus line holds space-separated fields: "x" + hex bytes,
 // or "-" for nil. python_probe() in test_parity.py is the Python side of every mode.
 import Foundation

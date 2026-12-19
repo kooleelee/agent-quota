@@ -1,7 +1,0 @@
-{
-  "name": "agent-quota-py",
-  "version": "0.1.0",
-  "description": "Agent Quota · Python port preview. /accpy runs py/agent-quota from the rewrite/python worktree in a local hook, so no model call or token use. Local preview only.",
-  "author": {"name": "koolee", "url": "https://github.com/kooleelee"},
-  "license": "MIT"
-}

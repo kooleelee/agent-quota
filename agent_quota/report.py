@@ -1,4 +1,4 @@
-"""Port of Sources/Format.swift and of renderReport / ProviderErrorKind.message (AgentQuota.swift).
+"""Port of the 2.x Swift Tests/reference/Format.swift and of renderReport / ProviderErrorKind.message (AgentQuota.swift).
 
 docs/layout.md explains every character choice below. Read it before changing one: the same
 choices must hold in the Swift version until the cutover.

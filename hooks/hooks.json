@@ -1,5 +1,5 @@
 {
-  "description": "Answer /acc locally. The quota report is shown to you and never sent to the model. A new session compiles a new version in the background.",
+  "description": "Answer /acc locally. The quota report is shown to you and never sent to the model.",
   "hooks": {
     "UserPromptExpansion": [
       {
@@ -7,22 +7,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 -I -B \"${CLAUDE_PLUGIN_ROOT}/claude_hook.py\" \"${CLAUDE_PLUGIN_DATA}\"",
-            "timeout": 300,
-            "statusMessage": "Agent Quota · 查询中，更新后首次需编译 / Checking; compiles once after an update",
+            "command": "/usr/bin/python3 -I -B -X utf8 \"${CLAUDE_PLUGIN_ROOT}/claude_hook.py\" \"${CLAUDE_PLUGIN_DATA}\"",
+            "timeout": 60,
+            "statusMessage": "Agent Quota · 查询中 / Checking quota",
             "onFailure": "block"
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "startup|resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/usr/bin/python3 -I -B \"${CLAUDE_PLUGIN_ROOT}/claude_hook.py\" \"${CLAUDE_PLUGIN_DATA}\"",
-            "timeout": 10
           }
         ]
       }
