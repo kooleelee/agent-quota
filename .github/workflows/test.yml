@@ -20,14 +20,14 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Toolchain
         run: |
           sw_vers
           /usr/bin/python3 --version
       - name: Offline tests (system Python 3.9)
         run: /usr/bin/python3 -B -m unittest discover -v -s Tests
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: MCP SDK integration test
