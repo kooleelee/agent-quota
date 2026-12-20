@@ -3,22 +3,21 @@ import os, threading
 from . import jsonvalue as J
 from .constants import VERSION
 from .models import SLUG
-from .report import LAYOUTS, render_report, use_english
+from .report import render_report, use_english
 
 VERSIONS, PREFIX, PING_TAIL, MAX_LINE = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'), b'{"jsonrpc":"2.0","id":', b',"result":{}}\n', 1_048_576
 ERR_PARSE = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}\n'
 ERR_REQUEST = b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}\n'
-ERR_HELP = b',"result":{"isError":true,"content":[{"type":"text","text":"Use only optional language (zh|en) and layout (chat|monospace) strings."}]}}\n'
+ERR_HELP = b',"result":{"isError":true,"content":[{"type":"text","text":"acc_usage takes no arguments."}]}}\n'
 
 
 def tools_tail(default_layout):
+    tail = ' in a plain code block' if default_layout == 'monospace' else ''
     return (',"result":{"tools":[{"name":"acc_usage","description":"Agent Quota · Remaining Codex, Claude Code and '
-            'Antigravity (Gemini) quota on this Mac. Show the returned text to the user exactly as returned: do not '
-            'translate, summarize, turn it into a table or add advice. With layout monospace, put it in a plain code '
-            'block.","inputSchema":{"type":"object","properties":{"language":{"type":"string","enum":["zh","en"]},'
-            '"layout":{"type":"string","enum":["chat","monospace"],"default":"' + default_layout + '","description":'
-            '"Use monospace for code blocks or terminals; chat for proportional text. Preserve spacing."}},'
-            '"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}}]}}\n').encode('utf-8')
+            'Antigravity (Gemini) quota on this Mac. Show the returned text to the user exactly as returned' + tail +
+            ': do not translate, summarize, turn it into a table or add advice.","inputSchema":{"type":"object",'
+            '"properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,'
+            '"destructiveHint":false,"openWorldHint":true}}]}}\n').encode('utf-8')
 
 
 def _write(data):
@@ -40,11 +39,14 @@ class Session:
     def _error(self, id_b, code, msg, out):
         out += PREFIX + id_b + b',"error":{"code":%d,"message":' % code + J.escaped(msg) + b'}}\n'
     def _run_flight(self):
-        rows = self.fetch_report()
+        try: rows = self.fetch_report()
+        except Exception: rows = {}
         with self.lock:
             out = bytearray()
-            for _, id_b, en, layout in self.pending:
-                out += PREFIX + id_b + b',"result":{"content":[{"type":"text","text":' + J.escaped(render_report(rows, en, layout, mcp=True)) + b'}]}}\n'
+            if self.pending:
+                text = J.escaped(render_report(rows, use_english(None), self.default_layout, mcp=True))
+                for _, id_b in self.pending:
+                    out += PREFIX + id_b + b',"result":{"content":[{"type":"text","text":' + text + b'}]}}\n'
             self.pending.clear(); self.flight = None; _write(bytes(out))
     def receive_batch(self, lines):
         with self.lock:
@@ -72,15 +74,9 @@ class Session:
         elif method == 'tools/call':
             if J.get(params, 'name') != 'acc_usage' or not _null_or_obj(args := J.get(params, 'arguments')):
                 self._error(id_b, -32602, 'Expected acc_usage with an optional arguments object', out); return
-            language = layout = None; bad = False
-            for name, val in (J.obj(args) or ()):
-                if name == 'language' and val in ('en', 'zh'): language = val
-                elif name == 'layout' and val in LAYOUTS: layout = val
-                else: bad = True; break
-            layout = layout if layout is not None else self.default_layout
-            if bad or layout not in LAYOUTS: out += PREFIX + id_b + ERR_HELP; return
+            if J.obj(args): out += PREFIX + id_b + ERR_HELP; return
             if len(self.pending) >= 128: self._error(id_b, -32000, 'Too many pending calls', out); return
-            self.pending.append((key, id_b, use_english(language), layout))
+            self.pending.append((key, id_b))
             if self.flight is None: self.flight = threading.Thread(target=self._run_flight, daemon=True); self.flight.start()
         else: self._error(id_b, -32601, 'Method not found', out)
 
@@ -96,7 +92,8 @@ def serve(default_layout, fetch_report):
         while (nl := chunk.find(b'\n', start)) >= 0:
             if not carry and not overflow: lines.append(chunk[start:nl] if nl - start <= MAX_LINE else b'{')
             else:
-                carry += chunk[start:nl]; lines.append(bytes(carry) if not overflow and len(carry) <= MAX_LINE else b'{')
+                if overflow: lines.append(b'{')
+                else: carry += chunk[start:nl]; lines.append(bytes(carry) if len(carry) <= MAX_LINE else b'{')
                 carry, overflow = bytearray(), False
             start = nl + 1
         if start < len(chunk):

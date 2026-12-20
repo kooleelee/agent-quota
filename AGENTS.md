@@ -57,4 +57,4 @@ In a few lines: installed, updated (old → new version) or already current; whe
 
 ## For contributors / 贡献者
 
-Read [docs/development.md](docs/development.md) first. Run `python3 -B -m unittest discover -v -s Tests` in a scratch environment. This skips the optional SDK test and the comparison with the frozen Swift reference (needs Swift 6; add `AGENT_QUOTA_PARITY_TEST=1`). For full verification use Python 3.10+ with `mcp` installed and add `AGENT_QUOTA_SDK_TEST=1` before `python3`; a missing SDK then fails the run. These are offline contributor checks, not installation steps.
+Read [docs/development.md](docs/development.md) first. Run `python3 -B -m unittest discover -v -s Tests` in a scratch environment. This skips the optional SDK test. For full verification use Python 3.10+ with `mcp` installed and add `AGENT_QUOTA_SDK_TEST=1` before `python3`; a missing SDK then fails the run. These are offline contributor checks, not installation steps.

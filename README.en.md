@@ -2,7 +2,7 @@
 
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v3.1.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v3.2.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -84,7 +84,7 @@ claude plugin install agent-quota@agent-quota
 
 - Or type `/plugin install agent-quota --marketplace kooleelee/agent-quota` in Claude Code. The default scope is user-wide; add `--scope project` or `--scope local` for one project.
 - Start a new session and send **`/acc`**; nothing is compiled. Claude Code shows a progress message while it queries. Python bytecode is cached in the plugin's directory under `~/.claude/plugins/data/` and removed with the plugin.
-- Options: `/acc zh` or `/acc en` for language, `/acc monospace` or `/acc chat` for layout. The terminal defaults to monospace; the desktop app and IDEs default to chat.
+- `/acc` takes no arguments (language is detected automatically; the terminal uses monospace and the desktop app and IDEs use chat).
 - Claude Code marks the report as a blocked prompt: the desktop app shows it in a hook warning card, and the terminal prints `UserPromptExpansion operation blocked by hook:` above it. It means the local hook handled the command and nothing reached the model.
 - The plugin and the `acc` MCP server are independent; keep the MCP server if you want the model to query quota during a conversation.
 - Remove with `claude plugin uninstall agent-quota@agent-quota`.
@@ -100,26 +100,24 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already installed, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or an existing version directory. Running without arguments shows terminal instructions. Installing takes a few seconds: the program (a Python launcher and the `agent_quota` package, with precompiled bytecode) goes to `~/.local/share/agent-quota/<target>/3.1.0/`, entry point `agent-quota` there, run by the system `/usr/bin/python3`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already installed, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or an existing version directory. Running without arguments shows terminal instructions. Installing takes a few seconds: the program (a Python launcher and the `agent_quota` package, with precompiled bytecode) goes to `~/.local/share/agent-quota/<target>/3.2.0/`, entry point `agent-quota` there, run by the system `/usr/bin/python3`. It does not edit client settings.
 - Select exactly one target. The installer refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
-- Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
+- Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” `acc_usage` takes no arguments and detects language automatically.
 
 #### OpenMausBot and code blocks
 
-`acc_usage` supports the optional `layout` argument. For Markdown code blocks, ask:
-
-> Call acc_usage with {"layout":"monospace"}. Return the result unchanged in a plain-text code block, preserving spaces.
+The `acc_usage` layout is configured on the server command line (newly generated OpenMausBot entries use `--layout monospace`; other MCP targets default to `chat`):
 
 - `monospace`: for code blocks and terminals. Percentages are right-aligned. Each missing digit takes one ASCII space. This is the default in newly generated OpenMausBot configurations.
-- `chat`: for chat messages and in-app cards. It aligns in proportional and monospace fonts, such as the command card in the Hermes iPhone app. Display it directly, without a code block. Other MCP targets default to this mode. A per-call override does not affect Hermes `/acc`.
+- `chat`: for chat messages and in-app cards. It aligns in proportional and monospace fonts, such as the command card in the Hermes iPhone app. Display it directly, without a code block. Other MCP targets default to this mode.
 
 #### Terminal
 
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.1.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.2.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -149,7 +147,7 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 
 - Codex uses `account/rateLimits/read`, Claude Code runs isolated `/usage` (with `auth status` only to diagnose ambiguous command failures), and Antigravity runs `agy usage --json`. Provider CLIs manage credentials and network access.
 - Automatic language selection reads the Hermes `display.language` setting, the locale variables and, on macOS, the first preferred language (CoreFoundation `CFLocaleCopyPreferredLanguages` / `Locale.preferredLanguages`).
-- Each vendor CLI receives only home, user, temporary-directory, locale, proxy and XDG directory variables, and a rebuilt `PATH` of checked system and tool directories instead of the inherited one. `CODEX_HOME` goes only to Codex and `CLAUDE_CONFIG_DIR` only to Claude Code; API keys are never passed. Hermes and the Claude Code plugin also start the program with only these variables.
+- Each vendor CLI receives only home, user, temporary-directory, locale, proxy and XDG directory variables, and a rebuilt `PATH` of checked system and tool directories instead of the inherited one. `CODEX_HOME` goes only to Codex and `CLAUDE_CONFIG_DIR` only to Claude Code; API keys are never passed. The Hermes plugin forwards only these variables to its subprocess, while the Claude Code plugin runs in a single process; both pass the same whitelisted environment to vendor CLIs.
 - Without proxy variables, the HTTP/HTTPS proxies and exceptions from macOS network settings are passed to the CLIs. Proxy credentials, SOCKS and automatic proxy configuration (PAC) are not read.
 - **Custom configuration:** for `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, use an absolute, non-temporary directory you own with trusted parents and no group or other write access. An unsafe override stops that provider and names the variable in the report rather than switching accounts. Use `agy login` to sign in to Antigravity.
 - Use trusted local clients only. The MCP server uses stdio, not a listening port. Remote or sandboxed hosts may lack access to Mac CLIs, and shared workspace users may see quotas.
@@ -162,8 +160,8 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 
 ### Technical details
 
-- **Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and render independently by language and layout. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
-- Invalid `language` or `layout` values and unknown input fields return an `acc_usage` tool result with `isError: true` without running a query. Unknown tools and malformed requests still return protocol errors.
+- **Concurrent MCP calls:** Overlapping `acc_usage` calls in one process share one fetch and rendered report. `ping` and `tools/list` remain available. Cancellation drops only the matching reply; it does not interrupt credential renewal or model-call detection. Blank lines are ignored; other malformed JSON returns `-32700`. Up to 128 calls may wait at once.
+- `acc_usage` takes no arguments; any argument field returns a tool result with `isError: true` without running a query. Unknown tools and malformed requests still return protocol errors.
 - **Timeouts:** 20 seconds for Codex, 22 for Antigravity and 20 for Claude, with up to 4 more seconds for Claude login diagnosis.
 - **How it runs:** Agent Quota is a Python program using only the standard library (Python 3.9+, with ICU, CoreFoundation and CFNetwork through ctypes), always started with `-I -X utf8`. Hermes runs the program in the plugin directory with its own Python; the Claude Code plugin and the MCP / terminal versions use `/usr/bin/python3`.
 - **Cache location:** Hermes caches bytecode in the active profile’s `cache/agent-quota/pycache`, the Claude Code plugin in `cache/pycache` in its plugin data directory (`${CLAUDE_PLUGIN_DATA}`). Nothing is cached when the folder is unsafe (not yours, or writable by others). The cache holds no quota or login data. Swift programs and `swift-modules` (about 100 MB) left there by versions before 3.0 are deleted after the first successful query; older MCP / terminal version directories stay until you remove them.
@@ -171,9 +169,9 @@ Released under the [MIT License](LICENSE). Based on the MIT-licensed [ACC Usage 
 
 ## Local development
 
-The repository directory is `agent-quota`. The program lives in `agent_quota/` (entry point `agent_quota/cli.py`, launcher `agent-quota`); tests live in `Tests/`. The root also holds the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. [docs/development.md](docs/development.md) covers the layout, conventions and the behaviour kept from the Swift versions. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
+The repository directory is `agent-quota`. The program lives in `agent_quota/` (entry point `agent_quota/cli.py`, launcher `agent-quota`); tests live in `Tests/`. The root also holds the entry files the plugins and installer need, and the plugin icon is `.claude-plugin/icon.png`. [docs/development.md](docs/development.md) covers the layout, conventions and macOS system library notes. The `install.command` wrapper runs `install_agent_quota.py`. Run these commands from the repository root. Installer tests use a temporary directory.
 
-The offline suite covers the installer, parsing and rendering, the Hermes adapter, the Claude Code hook, CLI, MCP, and deterministic property-based tests for historical fixes and invariants. By default it skips the optional Python SDK test and the byte-for-byte comparison with the frozen Swift 2.7.0 reference in `Tests/reference/` (needs Swift 6; set `AGENT_QUOTA_PARITY_TEST=1`).
+The offline suite covers the installer, parsing and rendering, the Hermes adapter, the Claude Code hook, CLI, MCP, and deterministic property-based tests for historical fixes and invariants. By default it skips the optional Python SDK test.
 
 Edit the version only in `plugin.yaml`, then run `python3 -B build_support.py --update-docs` to refresh examples, `.claude-plugin/plugin.json` and `agent_quota/constants.py`.
 

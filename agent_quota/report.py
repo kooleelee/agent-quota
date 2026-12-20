@@ -2,11 +2,11 @@
 import re, time
 from . import models
 from .models import PROVIDERS, TITLE_LIMIT, countdown_parts
-from .text import WHITESPACES_AND_NEWLINES, canonical, graphemes, sanitize_text
+from .text import WHITESPACES_AND_NEWLINES, canonical, graphemes, sanitize_text, trim
 
 CHAT, MONOSPACE, LAYOUTS = 'chat', 'monospace', ('chat', 'monospace')
-_LANG_CODE = re.compile(rb'[\x20\x09-\x0d]*([A-Za-z]{2,3})(?:[_\-.@:].*)?', re.S)
-_LANG_PREF = re.compile(r'(?:auto|[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*)', re.I)
+_LANG_CODE = re.compile(rb'([A-Za-z]{2,3})(?:[_\-.@:].*)?', re.S)
+_LANG_PREF = re.compile(r'(?:auto|[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*)', re.I | re.A)
 _LEVELS, _DIGITS, _BLANK = '⣀⣄⣤⣦⣶⣷⣿', '𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿', '\u2800'
 _MONO_TRANS = str.maketrans('0123456789', _DIGITS)
 _UNITS, _ZH_CODES, _PERIOD_CACHE = {'days': '𝚍', 'hours': '𝚑', 'minutes': '𝚖'}, (b'zh', b'zho', b'cmn', b'yue'), {}
@@ -34,12 +34,8 @@ def use_english(preference, env=None, preferred=None):
             if preferred is None: from .macos import preferred_languages; preferred = preferred_languages()
             raw = preferred[0] if preferred else None
         else: raw = preference if i == 0 else env.get(('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LANG')[i - 1])
-        if not raw: continue
-        if ord(raw[0]) >= 0x80:
-            s = 0
-            while s < len(raw) and raw[s] in WHITESPACES_AND_NEWLINES: s += 1
-            raw = raw[s:]
-        if (m := _LANG_CODE.fullmatch(raw.encode('utf-8', 'replace'))) and (code := m.group(1).lower()) not in (b'und', b'utf'): return code not in _ZH_CODES
+        if not raw or not (cleaned := trim(raw, WHITESPACES_AND_NEWLINES)): continue
+        if (m := _LANG_CODE.fullmatch(cleaned.encode('utf-8', 'replace'))) and (code := m.group(1).lower()) not in (b'und', b'utf'): return code not in _ZH_CODES
     return True
 
 def is_language_preference(value): return not value or _LANG_PREF.fullmatch(value) is not None

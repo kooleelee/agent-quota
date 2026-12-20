@@ -38,6 +38,8 @@ class InstallTests(unittest.TestCase):
                               capture_output=True,text=True,timeout=120)
 
     def test_release_metadata(self):
+        from agent_quota import constants
+        self.assertEqual(constants.VERSION, VERSION)
         self.assertIn('version: '+VERSION,(ROOT/'plugin.yaml').read_text().splitlines())
         for doc in ('README.md','README.en.md'):
             text = (ROOT/doc).read_text()
@@ -111,15 +113,20 @@ class InstallTests(unittest.TestCase):
 
     def test_previous_release(self):
         old = self.dest/'cli/2.0.1/acc'
-        old.parent.mkdir(parents=True)
-        old.write_text('keep')
+        newer = self.dest/'cli/10.0.0/agent-quota'
+        for path in (old, newer):
+            path.parent.mkdir(parents=True)
+            path.write_text('keep')
         preview = self.invoke('--target','cli','--dry-run')
         self.assertEqual(preview.returncode,0,preview.stderr)
         self.assertIn(str(old),preview.stderr)
+        self.assertIn(str(newer),preview.stderr)
+        self.assertLess(preview.stderr.index(str(old)), preview.stderr.index(str(newer)))
         self.assertNotIn(str(old),preview.stdout)
         self.assertNotIn(str(old),self.invoke('--target','cursor','--dry-run').stderr)
         self.assertFalse((self.dest/f'cli/{VERSION}').exists())
         self.assertEqual(old.read_text(),'keep')
+        self.assertEqual(newer.read_text(),'keep')
 
     def test_previous_filename(self):
         old = self.dest/f'cli/{VERSION}/acc'
@@ -145,7 +152,11 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
                 self.assertEqual((folder/'agent_quota'/'cli.py').stat().st_mode & 0o777, 0o600)
-                self.assertTrue(any((folder/'agent_quota'/'__pycache__').glob('cli.*.pyc')), 'not precompiled')
+                pycache = folder/'agent_quota'/'__pycache__'
+                self.assertEqual(pycache.stat().st_mode & 0o777, 0o700)
+                pycs = list(pycache.glob('cli.*.pyc'))
+                self.assertTrue(pycs, 'not precompiled')
+                self.assertEqual(pycs[0].stat().st_mode & 0o777, 0o600)
                 self.assertEqual(sorted(x.name for x in folder.iterdir()), ['agent-quota', 'agent_quota'])
                 self.assertEqual([x.name for x in folder.parent.iterdir() if x.name.startswith('.')], [])
             self.assertEqual(subprocess.check_output([binary, '--version'], text=True), f'Agent Quota {VERSION}\n')
@@ -224,19 +235,21 @@ class InstallTests(unittest.TestCase):
         binary=self.dest/f'openmausbot/{VERSION}/agent-quota'
         self.assertEqual(Path(entry['command']),binary)
         requests = [{'jsonrpc':'2.0','id':1,'method':'tools/list'}]
-        for bad in ('wide', None, 1, ['chat']):
+        for bad in ({'layout':'wide'}, {'layout':'monospace'}, {'language':'en'}, {'extra':1}):
             requests.append({'jsonrpc':'2.0','id':len(requests)+1,'method':'tools/call',
-                             'params':{'name':'acc_usage','arguments':{'layout':bad}}})
+                             'params':{'name':'acc_usage','arguments':bad}})
         payload = ''.join(json.dumps(request)+'\n' for request in requests)
         replies = subprocess.check_output([binary,*entry['args']],input=payload,text=True,timeout=5)
         results = [json.loads(line) for line in replies.splitlines()]
         self.assertEqual(len(results),len(requests))
-        schema = results[0]['result']['tools'][0]['inputSchema']
-        self.assertEqual(schema['properties']['layout']['default'],'monospace')
+        tool = results[0]['result']['tools'][0]
+        self.assertEqual(tool['inputSchema']['properties'], {})
+        self.assertIs(tool['inputSchema']['additionalProperties'], False)
+        self.assertIn('plain code block', tool['description'])
         for result in results[1:]:
             self.assertNotIn('error', result)
             self.assertIs(result['result']['isError'], True)
-            self.assertIn('layout', result['result']['content'][0]['text'])
+            self.assertIn('no arguments', result['result']['content'][0]['text'])
         self.assertEqual(subprocess.check_output([binary,'--version'],text=True).strip(),f'Agent Quota {VERSION}')
         self.assertIn('agent-quota [zh|en] [--layout chat|monospace]',subprocess.check_output([binary,'--help'],text=True))
         self.assertEqual(subprocess.run([binary,'--oops'],capture_output=True).returncode,2)
@@ -290,6 +303,9 @@ class UpdateBinaryTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('installer_under_test', ROOT/'install_agent_quota.py')
         self.installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.installer)
+        self.messages = []
+        err_override = patch.object(self.installer, '_err', self.messages.append)
+        err_override.start(); self.addCleanup(err_override.stop)
         self.program = self.home/'.hermes'/'bin'/'agent-quota'
         self.program.parent.mkdir(parents=True, mode=0o700)
         (self.home/'.hermes').chmod(0o700)
@@ -330,6 +346,8 @@ class UpdateBinaryTests(unittest.TestCase):
                          ['agent-quota', 'agent-quota.v2.0.1'])
         self.update()  # Now current: nothing changes and no second backup.
         self.assertEqual(self.installs, [self.built])
+        self.assertTrue(any(f'2.0.1 → {VERSION}' in m for m in self.messages))
+        self.assertTrue(any(f'Already {VERSION}' in m for m in self.messages))
 
     def test_reuses_existing_build(self):
         self.fake_install(self.built)
@@ -385,6 +403,8 @@ class UpdateBinaryTests(unittest.TestCase):
         self.program.chmod(0o720)
         with self.assertRaises(SystemExit):
             self.update()
+        self.program.chmod(0o100)  # Execute-only / unreadable: must return None cleanly, not raise PermissionError
+        self.assertIsNone(self.installer.program_version(self.program))
         self.program.chmod(0o700)
         self.assertEqual((self.program.read_bytes(), self.installs), (self.OLD, []))
 

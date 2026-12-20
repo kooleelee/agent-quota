@@ -1,8 +1,7 @@
 name: Test
 
 # The offline suite: the Python program, the Hermes adapter, the Claude Code hook, the installer,
-# CLI and MCP, then parity with the frozen 2.x Swift build in Tests/reference/.
-# Fixture CLIs only; no quotas, logins or secrets.
+# CLI, MCP, and the MCP Python SDK integration check. Fixture CLIs only; no quotas, logins or secrets.
 on:
   push:
     branches: ['**']
@@ -19,18 +18,22 @@ concurrency:
 jobs:
   test:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: |
           sw_vers
           /usr/bin/python3 --version
-          xcrun swiftc --version
-      - name: Offline tests
+      - name: Offline tests (system Python 3.9)
         run: /usr/bin/python3 -B -m unittest discover -v -s Tests
-      - name: Parity with 2.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: MCP SDK integration test
         env:
-          AGENT_QUOTA_PARITY_TEST: '1'
-          AGENT_QUOTA_SWIFT_CACHE: ${{ runner.temp }}/parity-cache
-        run: /usr/bin/python3 -B -m unittest -v Tests/test_parity.py
+          AGENT_QUOTA_SDK_TEST: '1'
+          AGENT_QUOTA_TEST_PYTHON: /usr/bin/python3
+        run: |
+          python3 -m pip install --quiet mcp
+          python3 -B -m unittest -v Tests.test_runtime.RuntimeTests.test_sdk

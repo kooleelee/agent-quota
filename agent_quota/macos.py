@@ -1,9 +1,10 @@
 """CoreFoundation, CFNetwork and sysctl KERN_PROCARGS2 bindings (lazy-loaded and cached)."""
-import os, sys
+import os, sys, threading
 
 _CF_PATH = '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'
 _CFN_PATH = '/System/Library/Frameworks/CFNetwork.framework/CFNetwork'
 _PROXY_KEYS = ('HTTPEnable', 'HTTPProxy', 'HTTPPort', 'HTTPSEnable', 'HTTPSProxy', 'HTTPSPort', 'ExceptionsList')
+_lock = threading.Lock()
 _cf = _cfn = _libc = _proxy_cfkeys = _Range = None
 
 
@@ -14,24 +15,25 @@ class Number:
 
 def _core_foundation():
     global _cf, _Range
-    if _cf is None:
-        import ctypes
-        class _R(ctypes.Structure): _fields_ = [('location', ctypes.c_long), ('length', ctypes.c_long)]
-        _Range = _R
-        cf, p, lg, ul, bl = ctypes.CDLL(_CF_PATH), ctypes.c_void_p, ctypes.c_long, ctypes.c_ulong, ctypes.c_bool
-        for rt, at, names in (
-            (ul, [], ('CFStringGetTypeID', 'CFNumberGetTypeID', 'CFBooleanGetTypeID', 'CFArrayGetTypeID', 'CFDictionaryGetTypeID')),
-            (p, [], ('CFLocaleCopyPreferredLanguages', 'CFTimeZoneCopyAbbreviationDictionary')),
-            (lg, [p], ('CFStringGetLength', 'CFArrayGetCount', 'CFDictionaryGetCount')),
-            (bl, [p], ('CFNumberIsFloatType', 'CFBooleanGetValue')),
-            (None, [p], ('CFRelease',)), (ul, [p], ('CFGetTypeID',)), (p, [p, lg], ('CFArrayGetValueAtIndex',)),
-            (p, [p, p], ('CFDictionaryGetValue',)), (None, [p, p, p], ('CFDictionaryGetKeysAndValues',)),
-            (bl, [p, lg, p], ('CFNumberGetValue',)), (None, [p, _R, p], ('CFStringGetCharacters',)),
-            (p, [p, ctypes.c_char_p, ctypes.c_uint32], ('CFStringCreateWithCString',)),
-        ):
-            for name in names: fn = getattr(cf, name); fn.restype, fn.argtypes = rt, at
-        _cf = (cf, ctypes)
-    return _cf
+    if (cached := _cf) is not None: return cached
+    with _lock:
+        if _cf is None:
+            import ctypes
+            class _R(ctypes.Structure): _fields_ = [('location', ctypes.c_long), ('length', ctypes.c_long)]
+            cf, p, lg, ul, bl = ctypes.CDLL(_CF_PATH), ctypes.c_void_p, ctypes.c_long, ctypes.c_ulong, ctypes.c_bool
+            for rt, at, names in (
+                (ul, [], ('CFStringGetTypeID', 'CFNumberGetTypeID', 'CFBooleanGetTypeID', 'CFArrayGetTypeID', 'CFDictionaryGetTypeID')),
+                (p, [], ('CFLocaleCopyPreferredLanguages', 'CFTimeZoneCopyAbbreviationDictionary')),
+                (lg, [p], ('CFStringGetLength', 'CFArrayGetCount', 'CFDictionaryGetCount')),
+                (bl, [p], ('CFNumberIsFloatType', 'CFBooleanGetValue')),
+                (None, [p], ('CFRelease',)), (ul, [p], ('CFGetTypeID',)), (p, [p, lg], ('CFArrayGetValueAtIndex',)),
+                (p, [p, p], ('CFDictionaryGetValue',)), (None, [p, p, p], ('CFDictionaryGetKeysAndValues',)),
+                (bl, [p, lg, p], ('CFNumberGetValue',)), (None, [p, _R, p], ('CFStringGetCharacters',)),
+                (p, [p, ctypes.c_char_p, ctypes.c_uint32], ('CFStringCreateWithCString',)),
+            ):
+                for name in names: fn = getattr(cf, name); fn.restype, fn.argtypes = rt, at
+            _Range = _R; _cf = (cf, ctypes)
+        return _cf
 
 
 def _convert(cf, ctypes, ref):
@@ -65,19 +67,31 @@ def system_proxy_settings():
     global _cfn, _proxy_cfkeys
     try:
         cf, ctypes = _core_foundation()
-        if _cfn is None:
-            _cfn = ctypes.CDLL(_CFN_PATH); _cfn.CFNetworkCopySystemProxySettings.restype, _cfn.CFNetworkCopySystemProxySettings.argtypes = ctypes.c_void_p, []
-            _proxy_cfkeys = tuple((k, cf.CFStringCreateWithCString(None, k.encode(), 0x08000100)) for k in _PROXY_KEYS)
-        if not (settings := _cfn.CFNetworkCopySystemProxySettings()): return {}
+        if (cfn := _cfn) is None or (keys := _proxy_cfkeys) is None:
+            with _lock:
+                if _cfn is None or _proxy_cfkeys is None:
+                    lib = ctypes.CDLL(_CFN_PATH)
+                    lib.CFNetworkCopySystemProxySettings.restype, lib.CFNetworkCopySystemProxySettings.argtypes = ctypes.c_void_p, []
+                    _proxy_cfkeys = tuple((k, cf.CFStringCreateWithCString(None, k.encode(), 0x08000100)) for k in _PROXY_KEYS)
+                    _cfn = lib
+                cfn, keys = _cfn, _proxy_cfkeys
+        if not (settings := cfn.CFNetworkCopySystemProxySettings()): return {}
     except (OSError, AttributeError): return {}
-    try: return {k: _convert(cf, ctypes, val) for k, cfkey in _proxy_cfkeys if (val := cf.CFDictionaryGetValue(settings, cfkey))} if cf.CFGetTypeID(settings) == cf.CFDictionaryGetTypeID() else {}
+    try: return {k: _convert(cf, ctypes, val) for k, cfkey in keys if (val := cf.CFDictionaryGetValue(settings, cfkey))} if cf.CFGetTypeID(settings) == cf.CFDictionaryGetTypeID() else {}
     finally: cf.CFRelease(settings)
 
 def _sysctl(mib, size):
     global _libc; import ctypes
-    if _libc is None: _libc = ctypes.CDLL('/usr/lib/libc.dylib', use_errno=True)
+    if (libc := _libc) is None:
+        with _lock:
+            if _libc is None:
+                lib = ctypes.CDLL('/usr/lib/libc.dylib', use_errno=True)
+                lib.sysctl.restype = ctypes.c_int
+                lib.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+                _libc = lib
+            libc = _libc
     buf, length = ctypes.create_string_buffer(size), ctypes.c_size_t(size)
-    if _libc.sysctl((ctypes.c_int * len(mib))(*mib), len(mib), buf, ctypes.byref(length), None, ctypes.c_size_t(0)) != 0: raise OSError(ctypes.get_errno(), 'sysctl')
+    if libc.sysctl((ctypes.c_int * len(mib))(*mib), len(mib), buf, ctypes.byref(length), None, ctypes.c_size_t(0)) != 0: raise OSError(ctypes.get_errno(), 'sysctl')
     return buf.raw[:length.value]
 
 def exec_environment():

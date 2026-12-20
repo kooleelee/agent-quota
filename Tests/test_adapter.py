@@ -129,6 +129,18 @@ class AdapterTests(unittest.TestCase):
             self.assertIn('macOS', adapter.run_report(None, ['en'], chinese=False))
             proc.assert_not_called()
 
+    def test_rejects_arguments_without_querying(self):
+        for lang, expected in (('en', 'Usage: /acc'), ('zh', '用法：/acc')):
+            self.config = {'display': {'language': lang}}
+            with self.fake_run() as proc:
+                for ok in ('', '   ', None):
+                    self.assertEqual(adapter.quota(ok), 'report')
+                self.assertEqual(proc.call_count, 3)
+                proc.reset_mock()
+                for bad in ('zh', 'en', 'monospace', '--layout chat', 123):
+                    self.assertEqual(adapter.quota(bad), expected)
+                proc.assert_not_called()
+
     def test_register(self):
         commands = []
         context = SimpleNamespace(plugin_id='agent-quota',
@@ -137,10 +149,14 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(commands, ['acc'])
         # An existing /acc quick command or the old hermes-acc plugin wins: register nothing.
         self.config = {'quick_commands': {'/ACC': {}}}
-        adapter.register(context)
+        with self.assertLogs(adapter.__name__, level='WARNING') as logs:
+            adapter.register(context)
+        self.assertTrue(any('skipping registration' in msg for msg in logs.output))
         self.config = {}
         (self.folder/'plugins'/'hermes-acc').mkdir(parents=True)
-        adapter.register(context)
+        with self.assertLogs(adapter.__name__, level='WARNING') as logs:
+            adapter.register(context)
+        self.assertTrue(any('skipping registration' in msg for msg in logs.output))
         self.assertEqual(commands, ['acc'])
 
     def test_query_timeout_matches_the_program(self):

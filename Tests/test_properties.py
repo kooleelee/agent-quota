@@ -25,7 +25,7 @@ import claude_hook
 import install_agent_quota
 from test_runtime import fixture_program
 
-SEED = 0x5EED2026
+SEED = int(os.environ.get('AGENT_QUOTA_PROP_SEED', '0x5EED2026'), 0)
 
 
 def load_adapter():
@@ -84,54 +84,46 @@ class PropLanguageAndHookTests(unittest.TestCase):
 
     def test_prop_hook_parse_and_zero_model_leak(self):
         rng = random.Random(SEED + 2)
-        # Non-string falsy/truthy JSON types must return None (Bug 8.1A / C12)
-        for bad in (False, True, 0, 1, -1, 3.14, [], {}, ['zh'], {'language': 'zh'}):
-            self.assertIsNone(claude_hook.parse(bad), f'parse accepted non-string {bad!r}')
-        self.assertEqual(claude_hook.parse(None), (None, None))
+        # Non-string falsy/truthy JSON types and any non-empty arguments must be rejected (no-arg /acc only)
+        for bad in (False, True, 0, 1, -1, 3.14, [], {}, ['zh'], {'language': 'zh'}, 'zh', 'en', 'chat', 'monospace', '--layout chat'):
+            self.assertFalse(claude_hook.parse(bad), f'parse accepted invalid arg {bad!r}')
+        for ok in (None, '', ' ', '  \t\n '):
+            self.assertTrue(claude_hook.parse(ok), f'parse rejected empty arg {ok!r}')
 
-        # 250 random valid & invalid hook invocations: /acc MUST always block and suppress prompt
-        fake_rt = SimpleNamespace(_language=ADAPTER._language, run_report=lambda cache, args, chinese: f'REPORT:{args}:{chinese}')
-        for _ in range(250):
-            lang = rng.choice([None, 'zh', 'en', 'ZH', 'EN'])
-            lay = rng.choice([None, 'chat', 'monospace', 'CHAT', 'MONOSPACE'])
-            use_flag = lay is not None and rng.random() < 0.5
-            tokens = []
-            if lang:
-                tokens.append(lang)
-            if lay:
-                tokens.extend(['--layout', lay] if use_flag else [lay])
-            if rng.random() < 0.5 and lang and lay:
-                tokens = (['--layout', lay] if use_flag else [lay]) + [lang]
-            raw_valid = '  '.join(tokens)
-            parsed = claude_hook.parse(raw_valid)
-            self.assertEqual(parsed, (lang.lower() if lang else None, lay.lower() if lay else None), raw_valid)
+        # 250 random empty & non-empty hook invocations: /acc MUST always block and suppress prompt
+        fake_fetch = lambda: {}
+        saved_pyc = (sys.pycache_prefix, sys.dont_write_bytecode)
+        try:
+            for _ in range(250):
+                raw_valid = rng.choice([None, '', ' ', '  \t '])
+                cmd = rng.choice(['acc', 'agent-quota:acc'])
+                # Valid no-arg invocation -> blocks with report
+                with tempfile.TemporaryDirectory() as td:
+                    out = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': cmd, 'command_args': raw_valid},
+                                             td, {'LANG': 'en_US.UTF-8', 'CLAUDE_CODE_ENTRYPOINT': rng.choice(['cli', 'desktop'])}, fetch=fake_fetch)
+                    payload = json.loads(out)
+                    self.assertEqual(payload['decision'], 'block')
+                    self.assertIs(payload['hookSpecificOutput']['suppressOriginalPrompt'], True)
+                    self.assertIn('Codex', payload['reason'])
 
-            cmd = rng.choice(['acc', 'agent-quota:acc'])
-            # Valid invocation -> blocks with report
-            with tempfile.TemporaryDirectory() as td:
-                out = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': cmd, 'command_args': raw_valid},
-                                         td, {'LANG': 'en_US.UTF-8', 'CLAUDE_CODE_ENTRYPOINT': rng.choice(['cli', 'desktop'])}, runtime=fake_rt)
-                payload = json.loads(out)
-                self.assertEqual(payload['decision'], 'block')
-                self.assertIs(payload['hookSpecificOutput']['suppressOriginalPrompt'], True)
-                self.assertIn('REPORT:', payload['reason'])
+                    # Any argument or malformed type -> STILL blocks with suppressOriginalPrompt, never queries or leaks to model
+                    bad_arg = rng.choice([False, 0, [], {}, 'zh', 'en', 'chat', 'monospace', '--layout chat', f'unknown-{rng.randint(1,999)}'])
+                    bad_data = rng.choice(['', 'relative/path', td])
+                    out2 = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': cmd, 'command_args': bad_arg},
+                                              bad_data, {'LANG': 'zh_CN.UTF-8'}, fetch=fake_fetch)
+                    payload2 = json.loads(out2)
+                    self.assertEqual(payload2['decision'], 'block')
+                    self.assertIs(payload2['hookSpecificOutput']['suppressOriginalPrompt'], True)
+                    self.assertEqual(payload2['reason'], '用法：/acc')
 
-                # Malformed args -> STILL blocks with suppressOriginalPrompt, never leaks to model
-                bad_arg = rng.choice([False, 0, [], {}, '--layout', '--layout bogus', 'zh zh', 'chat monospace', f'unknown-{rng.randint(1,999)}'])
-                bad_data = rng.choice(['', 'relative/path', td])
-                out2 = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': cmd, 'command_args': bad_arg},
-                                          bad_data, {'LANG': 'zh_CN.UTF-8'}, runtime=fake_rt)
-                payload2 = json.loads(out2)
-                self.assertEqual(payload2['decision'], 'block')
-                self.assertIs(payload2['hookSpecificOutput']['suppressOriginalPrompt'], True)
-                self.assertNotIn('REPORT:', payload2['reason'])
+                # Unrelated commands / events always pass through with empty output
+                other = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': 'other', 'command_args': ''}, '/tmp', {}, fetch=fake_fetch)
+                self.assertEqual(other, '')
 
-            # Unrelated commands / events always pass through with empty output
-            other = claude_hook.answer({'hook_event_name': 'UserPromptExpansion', 'command_name': 'other', 'command_args': ''}, '/tmp', {}, runtime=fake_rt)
-            self.assertEqual(other, '')
-
-        # SessionStart (hook configs before 3.0) prints nothing and runs nothing
-        self.assertEqual(claude_hook.answer({'hook_event_name': 'SessionStart'}, '/tmp/aq-data', {}, runtime=fake_rt), '')
+            # SessionStart (hook configs before 3.0) prints nothing and runs nothing
+            self.assertEqual(claude_hook.answer({'hook_event_name': 'SessionStart'}, '/tmp/aq-data', {}, fetch=fake_fetch), '')
+        finally:
+            sys.pycache_prefix, sys.dont_write_bytecode = saved_pyc
 
 
 class PropAdapterTests(unittest.TestCase):
@@ -294,6 +286,7 @@ class PropInstallerTests(unittest.TestCase):
                     return real_replace(a, b)
 
                 with mock.patch.object(Path, 'home', return_value=home), \
+                     mock.patch.object(install_agent_quota, '_err'), \
                      mock.patch.object(install_agent_quota, 'program_version', side_effect=fake_ver), \
                      mock.patch.object(os, 'chmod', side_effect=wrap_chmod), \
                      mock.patch.object(os, 'link', side_effect=wrap_link), \
@@ -369,6 +362,7 @@ class PropProgramTests(unittest.TestCase):
             ('auto', {'LANG': 'zh_CN.UTF-8'}), ('auto', {'LANG': 'en_US.UTF-8'}),
             ('und', {'LANG': 'zh_TW.UTF-8'}), (None, {'LC_ALL': 'C', 'LANG': 'zh_CN.UTF-8'}),
             (None, {'LC_ALL': 'UTF-8', 'LANG': 'zh_CN.UTF-8'}), (None, {'LANG': 'ja_JP.UTF-8'}),
+            (None, {'LANG': ' zh '}), (None, {'LANG': ' \u3000zh\t '}),
         ]
         # Add 15 randomized valid combos
         for _ in range(15):
@@ -509,6 +503,18 @@ class PropProgramTests(unittest.TestCase):
         # Cancel via float-equivalent requestId removes pending slot
         sess._receive(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5.0}}', bytearray())
         self.assertEqual(len(sess.pending), 127)
+        # An unexpected exception in fetch_report must still clear flight and pending instead of wedging the session
+        boom = aq_mcp.Session('chat', lambda: (_ for _ in ()).throw(RuntimeError('boom')))
+        written = []
+        with mock.patch.object(aq_mcp, '_write', side_effect=written.append):
+            boom.pending.append((('i', 1), b'1'))
+            boom.flight = object()
+            boom._run_flight()
+        self.assertIsNone(boom.flight)
+        self.assertEqual(boom.pending, [])
+        self.assertEqual(len(written), 1)
+        text = json.loads(written[0].decode())['result']['content'][0]['text']
+        self.assertTrue('Query failed' in text or '查询失败' in text, text)
 
     def test_prop_bare_locale_utf8_and_pep538_isolation(self):
         rng = random.Random(SEED + 10)

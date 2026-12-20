@@ -8,8 +8,7 @@ _fields = re.findall(r'^version[ \t]*:(.*)$', (ROOT / 'plugin.yaml').read_text('
 if len(_fields) != 1 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', _fields[0].strip()): raise ValueError('Expected one version: X.Y.Z in plugin.yaml')
 VERSION, _constants = _fields[0].strip(), {}
 exec(compile((PACKAGE / 'constants.py').read_bytes(), str(PACKAGE / 'constants.py'), 'exec'), {}, _constants)
-CODEX_SECONDS, CLAUDE_SECONDS, AUTH_SECONDS, AGY_SECONDS, QUERY_TIMEOUT, PACKAGE_VERSION = (
-    _constants[k] for k in ('CODEX_SECONDS', 'CLAUDE_SECONDS', 'AUTH_SECONDS', 'AGY_SECONDS', 'QUERY_TIMEOUT', 'VERSION'))
+QUERY_TIMEOUT = _constants['QUERY_TIMEOUT']
 
 PROGRAM = ('#!/usr/bin/python3 -I -X utf8\n'
            '# Agent Quota {version}: runs the program installed in {folder!r}. Keep that folder.\n'
@@ -22,11 +21,11 @@ def copy_program(folder):
     folder = Path(folder)
     shutil.copytree(PACKAGE, folder / 'agent_quota', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copy2(LAUNCHER, folder / 'agent-quota')
-    for path in [folder, *folder.rglob('*')]: path.chmod(0o700 if path.is_dir() or path.name == 'agent-quota' else 0o600)
     prefix, sys.pycache_prefix = sys.pycache_prefix, None
     try:
         if not compileall.compile_dir(str(folder / 'agent_quota'), quiet=1): raise OSError('Could not compile the program / 程序编译失败')
     finally: sys.pycache_prefix = prefix
+    for path in [folder, *folder.rglob('*')]: path.chmod(0o700 if path.is_dir() or path.name == 'agent-quota' else 0o600)
     return folder / 'agent-quota'
 
 def update_examples(text):

@@ -1,6 +1,5 @@
 """Agent Quota · Hermes adapter: runs the bundled Python program; no model tools or network clients."""
-from contextlib import suppress
-import os, re, shutil, stat, subprocess, sys
+import os, re, stat, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -9,10 +8,11 @@ _WS = ' \t\n\r\x0b\x0c\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u
 _LANG_CODE, _SWIFT_BINARY = re.compile(rb'([A-Za-z]{2,3})(?:[_\-.@:].*)?', re.S), re.compile('[0-9a-f]{64}')
 _ALLOWED_ENV = frozenset({'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LC_CTYPE', 'XDG_CONFIG_HOME',
                           'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PATH', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'})
+_QUERY_TIMEOUT = None
 
 
 def _macos_preferred_language():
-    if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
+    if str(ROOT) not in sys.path: sys.path.append(str(ROOT))
     from agent_quota.macos import preferred_languages
     return langs[0] if (langs := preferred_languages()) else None
 
@@ -26,8 +26,11 @@ def _language(preference, environ=None):
     return 'en'
 
 def query_timeout():
-    names = {}; exec(compile((ROOT / 'agent_quota' / 'constants.py').read_bytes(), 'constants.py', 'exec'), {}, names)
-    return float(names['QUERY_TIMEOUT'])
+    global _QUERY_TIMEOUT
+    if _QUERY_TIMEOUT is None:
+        names = {}; exec(compile((ROOT / 'agent_quota' / 'constants.py').read_bytes(), 'constants.py', 'exec'), {}, names)
+        _QUERY_TIMEOUT = float(names['QUERY_TIMEOUT'])
+    return _QUERY_TIMEOUT
 
 def _python():
     exe = sys.executable or ''
@@ -37,7 +40,8 @@ def _private_folder(folder):
     if folder is None: return None
     try:
         for f in (folder.parent, folder):
-            with suppress(FileExistsError): f.mkdir(mode=0o700)
+            try: f.mkdir(mode=0o700)
+            except FileExistsError: pass
             if not stat.S_ISDIR((info := f.lstat()).st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o022): return None
     except OSError: return None
     return folder
@@ -46,10 +50,11 @@ def remove_swift_cache(cache):
     try: entries = list(os.scandir(cache))
     except OSError: return
     for e in entries:
-        with suppress(OSError):
+        try:
             if (info := e.stat(follow_symlinks=False)).st_uid != os.getuid(): continue
-            if e.name == 'swift-modules' and stat.S_ISDIR(info.st_mode): shutil.rmtree(e.path)
+            if e.name == 'swift-modules' and stat.S_ISDIR(info.st_mode): import shutil; shutil.rmtree(e.path)
             elif _SWIFT_BINARY.fullmatch(e.name) and stat.S_ISREG(info.st_mode): os.unlink(e.path)
+        except OSError: pass
 
 def run_report(cache, args, *, chinese):
     if sys.platform != 'darwin': return 'Agent Quota 需要 macOS。' if chinese else 'Agent Quota requires macOS.'
@@ -69,6 +74,7 @@ def run_report(cache, args, *, chinese):
 def quota(raw_args=''):
     from hermes_cli.config import load_config
     lang = _language((load_config().get('display') or {}).get('language'))
+    if raw_args is not None and (not isinstance(raw_args, str) or raw_args.strip()): return '用法：/acc' if lang == 'zh' else 'Usage: /acc'
     return run_report(Path(__import__('hermes_constants').get_hermes_home()) / 'cache' / 'agent-quota' if sys.platform == 'darwin' else None, [lang], chinese=lang == 'zh')
 
 def register(ctx):

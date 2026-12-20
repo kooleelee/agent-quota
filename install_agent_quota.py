@@ -43,10 +43,10 @@ def warn_previous(binary):
     for seg in target.relative_to(folder).parts:
         folder /= seg
         if folder.is_symlink() or not folder.is_dir(): return
-    for ver in sorted(target.iterdir()):
-        if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', ver.name) and ver != binary.parent and not ver.is_symlink() and ver.is_dir():
-            for name in ('acc', 'agent-quota'):
-                if os.path.lexists(ver / name): _err('Other version retained; do not register twice / 保留已有版本，请勿重复注册: ' + str(ver / name))
+    vers = [v for v in target.iterdir() if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v.name) and v != binary.parent and not v.is_symlink() and v.is_dir()]
+    for ver in sorted(vers, key=lambda v: tuple(map(int, v.name.split('.')))):
+        for name in ('acc', 'agent-quota'):
+            if os.path.lexists(ver / name): _err('Other version retained; do not register twice / 保留已有版本，请勿重复注册: ' + str(ver / name))
 
 
 def check_destination(binary, *, create=False): return _walk_dirs(binary.parent.parent, _home(), create=create)
@@ -66,7 +66,9 @@ def install(binary):
 
 
 def program_version(path):
-    with open(path, 'rb') as f: data = f.read(MAX_PROGRAM_BYTES + 1)
+    try:
+        with open(path, 'rb') as f: data = f.read(MAX_PROGRAM_BYTES + 1)
+    except OSError: return None
     if len(data) > MAX_PROGRAM_BYTES or not (data.startswith(MACHO) or data.startswith(b'#!/usr/bin/python3 ')) or b'Agent Quota' not in data: return None
     try: proc = subprocess.run([str(path), '--version'], capture_output=True, text=True, timeout=10, env={'PATH': '/usr/bin:/bin', 'HOME': str(Path.home())}, cwd='/')
     except (OSError, subprocess.SubprocessError): return None

@@ -4,15 +4,14 @@ from .. import environment, jsonvalue as J, models, process, tz
 from ..constants import AUTH_SECONDS, CLAUDE_SECONDS
 from ..models import (AUTH_REQUIRED, CLAUDE_CODE, INVALID_RESPONSE, NETWORK_FAILURE, PAUSED, PROCESS_FAILED, TIMEOUT,
                       ProviderError, ProviderSnapshot, QuotaGroup, QuotaWindow, Scheduled, UNKNOWN, civil_from_epoch,
-                      civil_to_epoch, classify_bytes, classify_failure, is_valid_epoch, parse_iso8601, swift_date)
-from ..text import WHITESPACES, WHITESPACES_AND_NEWLINES, canonical, grapheme_count, sanitize_text, swift_lower, trim
+                      civil_to_epoch, classify_bytes, classify_failure, is_valid_epoch, parse_iso8601)
+from ..text import WHITESPACES, WHITESPACES_AND_NEWLINES, canonical, grapheme_count, sanitize_text, trim
 
 USAGE_ARGUMENTS = ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '']
 AUTH_STATUS_ARGUMENTS, QUIET_ENVIRONMENT = ['auth', 'status', '--json'], {'DISABLE_ERROR_REPORTING': '1', 'DISABLE_AUTOUPDATER': '1'}
 MAX_USAGE_OUTPUT_BYTES, MAX_AUTH_OUTPUT_BYTES, MAX_USAGE_LINE_LENGTH = 262_144, 65_536, 512
 MAX_UNDATED_RESET_DISTANCE, LOGIN_EXPIRY_WARNING_WINDOW = 35 * 86_400.0, 3 * 24 * 3600.0
-_DECIMAL, _HEX = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'), re.compile(r'[+-]?0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?')
-_SPECIAL, _SPACES = re.compile(r'[+-]?(?:inf|infinity|nan(?:\([0-9A-Za-z_]*\))?)', re.I), {0x202F: ' ', 0x00A0: ' ', 0x2009: ' ', 0x2007: ' '}
+_SPACES = {0x202F: ' ', 0x00A0: ' ', 0x2009: ' ', 0x2007: ' '}
 _OVERAGE_RE = re.compile(rb"(?:you(?:'|\xe2\x80\x99| a)re )?(?:now |currently )?using your overages[.!]?\Z", re.I)
 _USAGE_LINE_RE = re.compile(rb'([^:]{1,240}):[ \t]*([0-9]{1,3})(?:\.([0-9]{1,4}))?[ \t]*%[ \t]*used(?![A-Za-z0-9_])', re.I)
 _RESETS_RE = re.compile(rb'(?:^|[-\|]|\xc2\xb7|\xe2\x80[\xa2\x93])[ \t]*resets[ \t]+(.*?)(?=\Z|\||\xc2\xb7|\xe2\x80\xa2)', re.I)
@@ -67,19 +66,17 @@ def prepared_working_directory():
     return path if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077 else None
 
 
-def swift_double(text):
-    if not (text := text.split('\0', 1)[0]) or text[0] in ' \t\n\v\f\r': return None
-    if _DECIMAL.fullmatch(text): return float(text)
-    if _HEX.fullmatch(text):
-        body = text.lstrip('+-'); val = float.fromhex(body if 'p' in body.lower() else body + 'p0')
-        return -val if text.startswith('-') else val
-    return (float('nan') if text.lstrip('+-')[:1] in 'nN' else float(text)) if _SPECIAL.fullmatch(text) else None
+def _string_number(text):
+    s = trim(text, WHITESPACES)
+    if not s or '_' in s or s[0].isspace() or s[-1].isspace(): return None
+    try: return float(s)
+    except ValueError: return None
 
 
 def _is_model_call(o):
     for key in ('num_turns', 'total_cost_usd'):
         val = J.get(o, key)
-        if (num := J.double(val) if J.string(val) is None else swift_double(trim(val, WHITESPACES))) is not None and num > 0: return True
+        if (num := J.double(val) if J.string(val) is None else _string_number(val)) is not None and num > 0: return True
     return (cmd := J.string(J.get(o, 'local_command'))) is not None and cmd != 'usage'
 def _accept_usage(o):
     return _is_model_call(o) or J.boolean(J.get(o, 'is_error')) is not None or J.string(J.get(o, 'result')) is not None or J.string(J.get(o, 'credential_expires_at')) is not None
@@ -131,16 +128,17 @@ def _window_kind(raw):
     if b'sonnet' in slo: return 'sonnet', ('days', 7), 'Sonnet'
     if b'opus' in slo: return 'opus', ('days', 7), 'Opus'
     text = scope.decode('utf-8', 'replace'); name = sanitize_text(text, 16)
-    slug = canonical(''.join(c for c in swift_lower(sanitize_text(text, 64)) if unicodedata.category(c)[0] in 'LMN'))
+    slug = canonical(''.join(c for c in sanitize_text(text, 64).lower() if unicodedata.category(c)[0] in 'LMN'))
     return (('other', slug), ('days', 7), name) if name and slug else None
 
 
 def _lookup_span(tz_bytes, now):
     key = tz_bytes or b''
+    cur = None if key else tz.current()
     with _span_lock:
-        if key in _bad_tz_cache: return None
-        if (sp := _span_cache.get(key)) is not None and sp[1] + 36 * 86_400 <= now <= sp[2] - 36 * 86_400: return sp
-        if (zone := tz.lookup(key.decode('utf-8', 'replace')) if key else tz.current()) is None:
+        if key and key in _bad_tz_cache: return None
+        if (sp := _span_cache.get(key)) is not None and (cur is None or sp[0] is cur) and sp[1] + 36 * 86_400 <= now <= sp[2] - 36 * 86_400: return sp
+        if (zone := tz.lookup(key.decode('utf-8', 'replace')) if key else cur) is None:
             if len(_bad_tz_cache) >= 64: _bad_tz_cache.clear()
             _bad_tz_cache.add(key); return None
         start, end = now - 80 * 86_400, now + 80 * 86_400
@@ -161,7 +159,7 @@ def _parse_reset_bytes(b, now):
         op = b.rfind(b'(', 0, len(b) - 1)
         if op < 0 or b')' in b[op + 1:-1] or not (tz_bytes := b[op + 1:-1].strip(b' ')): return None
         b = b[:op].rstrip(b' ')
-    if (sp := _lookup_span(tz_bytes, now)) is None or len(b) < 3 or (m := _TIME_TAIL_RE.search(b)) is None: return None
+    if len(b) < 3 or (m := _TIME_TAIL_RE.search(b)) is None or (sp := _lookup_span(tz_bytes, now)) is None: return None
     h12, minute = int(m.group(1)), int(m.group(2)) if m.group(2) else 0
     if not (1 <= h12 <= 12 and minute <= 59): return None
     h24, prefix, month, day, year = h12 % 12 + (12 if m.group(3) in (b'p', b'P') else 0), b[:m.start()].rstrip(b' '), None, None, None
@@ -190,10 +188,10 @@ def _parse_reset_bytes(b, now):
         cands = instants(year, month, day) if year is not None else [t for y in range(today[0] - 1, today[0] + 2) for t in instants(y, month, day, 45 * 86_400.0)]
         if not cands: return None
         pick = min(cands, key=lambda t: abs(t - now))
-        return swift_date(pick) if year is not None or abs(pick - now) <= MAX_UNDATED_RESET_DISTANCE else None
-    if (hit := next((t for t in instants(*today) if t >= now), None)) is not None: return swift_date(hit)
+        return pick if year is not None or abs(pick - now) <= MAX_UNDATED_RESET_DISTANCE else None
+    if (hit := next((t for t in instants(*today) if t >= now), None)) is not None: return hit
     tmrw = instants(*civil_from_epoch(math.floor(now) + now_off + 86_400))
-    return swift_date(tmrw[0]) if tmrw else None
+    return tmrw[0] if tmrw else None
 
 
 def _calendar_wall(year, month, day, hour, minute):

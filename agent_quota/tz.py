@@ -1,23 +1,26 @@
-"""Foundation-compatible TimeZone via libicucore + CoreFoundation (cached, leak-free)."""
+"""macOS TimeZone via libicucore + CoreFoundation (cached, live /etc/localtime tracking)."""
 import os, re, threading
 
 _GMT = re.compile(r'(?:GMT|UTC)(?:([+-])(?:([0-9]{1,2})(?:[:.]([0-9]{2}))?|([0-9]{2})([0-9]{2})))?')
-_icu = _abbreviations = _current = None
-_icu_lock, _zone_cache, _MISS = threading.Lock(), {}, object()
+_icu = _abbreviations = _current = _localtime_target = None
+_icu_lock, _zone_cache, _MISS = threading.RLock(), {}, object()
+_tz_zone = _MISS
 
 
 def _load():
     global _icu
-    if _icu is None:
-        import ctypes
-        icu, p, i32, st = ctypes.CDLL('/usr/lib/libicucore.dylib'), ctypes.c_void_p, ctypes.c_int32, ctypes.POINTER(ctypes.c_int)
-        for name, rt, at in (('ucal_getCanonicalTimeZoneID', i32, [p, i32, p, i32, ctypes.POINTER(ctypes.c_int8), st]),
-                             ('ucal_open', p, [p, i32, ctypes.c_char_p, ctypes.c_int, st]), ('ucal_close', None, [p]),
-                             ('ucal_setMillis', None, [p, ctypes.c_double, st]), ('ucal_get', i32, [p, ctypes.c_int, st]),
-                             ('ucal_getTimeZoneTransitionDate', ctypes.c_int8, [p, ctypes.c_int, ctypes.POINTER(ctypes.c_double), st])):
-            fn = getattr(icu, name); fn.restype, fn.argtypes = rt, at
-        _icu = (icu, ctypes)
-    return _icu
+    if (cached := _icu) is not None: return cached
+    with _icu_lock:
+        if _icu is None:
+            import ctypes
+            icu, p, i32, st = ctypes.CDLL('/usr/lib/libicucore.dylib'), ctypes.c_void_p, ctypes.c_int32, ctypes.POINTER(ctypes.c_int)
+            for name, rt, at in (('ucal_getCanonicalTimeZoneID', i32, [p, i32, p, i32, ctypes.POINTER(ctypes.c_int8), st]),
+                                 ('ucal_open', p, [p, i32, ctypes.c_char_p, ctypes.c_int, st]), ('ucal_close', None, [p]),
+                                 ('ucal_setMillis', None, [p, ctypes.c_double, st]), ('ucal_get', i32, [p, ctypes.c_int, st]),
+                                 ('ucal_getTimeZoneTransitionDate', ctypes.c_int8, [p, ctypes.c_int, ctypes.POINTER(ctypes.c_double), st])):
+                fn = getattr(icu, name); fn.restype, fn.argtypes = rt, at
+            _icu = (icu, ctypes)
+        return _icu
 
 
 class Zone:
@@ -66,25 +69,32 @@ def from_identifier(name):
                 if (cal := icu.ucal_open(src, n, b'en_US_POSIX', 1, ctypes.byref(st))) and st.value <= 0: zone = Zone(name, calendar=cal)
                 elif cal: icu.ucal_close(cal)
     with _icu_lock:
+        if (hit := _zone_cache.get(name, _MISS)) is not _MISS: return hit
         if len(_zone_cache) >= 256: _zone_cache.pop(next(iter(_zone_cache)))
         _zone_cache[name] = zone
     return zone
 
 def from_abbreviation(name):
     global _abbreviations
-    if _abbreviations is None: from .macos import tz_abbreviations; _abbreviations = tz_abbreviations()
-    return from_identifier(ident) if (ident := _abbreviations.get(name)) is not None else _gmt(name)
+    if (abbrs := _abbreviations) is None:
+        with _icu_lock:
+            if _abbreviations is None: from .macos import tz_abbreviations; _abbreviations = tz_abbreviations()
+            abbrs = _abbreviations
+    return from_identifier(ident) if (ident := abbrs.get(name)) is not None else _gmt(name)
 
 def lookup(name): return from_identifier(name) or from_abbreviation(name)
 
 def current():
-    global _current
-    if _current is None:
-        from .environment import source_environment
-        val = source_environment().get('TZ'); zone = (from_abbreviation(val) or from_identifier(val)) if val else None
-        if zone is None:
-            try: target = os.readlink('/etc/localtime')
-            except OSError: target = ''
-            zone = from_identifier(target[idx + 10:]) if (idx := target.find('/zoneinfo/')) >= 0 else None
-        _current = zone or Zone('GMT', 0)
-    return _current
+    global _current, _localtime_target, _tz_zone
+    with _icu_lock:
+        if _tz_zone is _MISS:
+            from .environment import source_environment
+            val = source_environment().get('TZ')
+            _tz_zone = (from_abbreviation(val) or from_identifier(val)) if val else None
+        if _tz_zone is not None: return _tz_zone
+        try: target = os.readlink('/etc/localtime')
+        except OSError: target = ''
+        if _current is not None and target == _localtime_target: return _current
+        zone = from_identifier(target[idx + 10:]) if (idx := target.find('/zoneinfo/')) >= 0 else None
+        _localtime_target, _current = target, zone or Zone('GMT', 0)
+        return _current

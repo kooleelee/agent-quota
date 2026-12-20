@@ -1,4 +1,4 @@
-"""Provider registry in Swift 2.x display order: Codex, Claude Code, Antigravity."""
+"""Provider registry in display order: Codex, Claude Code, Antigravity."""
 
 
 def default_providers():

@@ -2,7 +2,7 @@
 
 # Agent Quota
 
-**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v3.1.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+**简体中文** · [English](README.en.md) · [Agent 安装说明 / AGENTS.md](AGENTS.md) · `v3.2.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 在 Mac 上一次查看 Codex、Claude Code 和 Antigravity（Gemini）还剩多少额度、多久重置。每行从左到右是周期、剩余进度条、剩余百分比和重置倒计时。
 
@@ -84,7 +84,7 @@ claude plugin install agent-quota@agent-quota
 
 - 也可以在 Claude Code 里输入 `/plugin install agent-quota --marketplace kooleelee/agent-quota` 一步完成。默认装到用户级（所有项目可用）；只想装到当前项目时加 `--scope project` 或 `--scope local`。
 - 新开会话后发送 **`/acc`**，无需编译。查询期间 Claude Code 显示“查询中”的进度提示。Python 字节码缓存在 `~/.claude/plugins/data/` 下该插件的目录，卸载插件时一并删除。
-- 可选参数：`/acc zh`、`/acc en` 指定语言，`/acc monospace`、`/acc chat` 指定布局。终端版默认等宽布局，桌面应用和 IDE 默认聊天布局。
+- 仅支持无参数的 `/acc`（自动检测语言；终端版默认等宽布局，桌面应用和 IDE 默认聊天布局）。
 - Claude Code 会把报告标为“已阻止的提示”：桌面应用显示为“钩子已阻止您的提示词”警告卡片，终端在报告上方显示 `UserPromptExpansion operation blocked by hook:`。这表示命令已由本地 hook 处理、未发给模型，属正常现象。
 - 插件与 MCP 互不影响：已添加的 `acc` MCP 服务可以保留，供模型在对话中按需查询。
 - 移除：`claude plugin uninstall agent-quota@agent-quota`。
@@ -100,26 +100,24 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` 不写入文件。同版本已安装时直接复用并再次输出接入方式；同版本目录已存在，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。安装只需几秒：程序（Python 启动脚本和 `agent_quota` 包，已预编译字节码）保存在 `~/.local/share/agent-quota/<目标>/3.1.0/`，入口为其中的 `agent-quota`，用系统自带的 `/usr/bin/python3` 运行。安装器不修改客户端设置。
+- `--dry-run` 不写入文件。同版本已安装时直接复用并再次输出接入方式；同版本目录已存在，或目标路径不安全时，预览与安装都会报错并停止。未指定目标时只显示终端使用说明。安装只需几秒：程序（Python 启动脚本和 `agent_quota` 包，已预编译字节码）保存在 `~/.local/share/agent-quota/<目标>/3.2.0/`，入口为其中的 `agent-quota`，用系统自带的 `/usr/bin/python3` 运行。安装器不修改客户端设置。
 - 一次只能指定一个目标，安装器不会覆盖已有程序。手动配置 MCP 时，命令填输出的绝对路径，参数按输出的 `args` 逐项填写。
 - 只添加输出中的 `acc` 条目，保留原配置。[OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md) 优先用内置 MCP 管理功能；也可以把 JSON 粘贴到 Plugins → MCP servers → Add server。Bot 添加的服务默认关闭，请在应用内检查并启用 `acc`。
-- 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。可选参数 `language` 接受 `zh` 或 `en`。
+- 工具列表出现 `acc_usage` 后，发送「调用 acc_usage，原样显示结果」。`acc_usage` 不接受参数，语言自动检测。
 
 #### OpenMausBot 与代码块对齐
 
-`acc_usage` 支持可选参数 `layout`。如果用 Markdown 代码块显示，请发送：
-
-> 调用 acc_usage，参数为 {"layout":"monospace"}。用纯文本代码块原样显示，保留所有空格。
+`acc_usage` 的输出布局由服务端启动参数决定（OpenMausBot 安装默认带 `--layout monospace`，其他 MCP 目标默认 `chat`）：
 
 - `monospace`：适合代码块和终端。百分比右对齐，每缺一位只补一个普通空格。新生成的 OpenMausBot 配置默认使用此模式。
-- `chat`：适合聊天消息和应用内卡片，比例字体和等宽字体（如 Hermes iPhone 应用的命令卡片）都能对齐。直接显示，不要套代码块。其他 MCP 目标默认使用此模式。单次调用可覆盖默认值，不影响 Hermes `/acc`。
+- `chat`：适合聊天消息和应用内卡片，比例字体和等宽字体（如 Hermes iPhone 应用的命令卡片）都能对齐。直接显示，不要套代码块。其他 MCP 目标默认使用此模式。
 
 #### 终端
 
 如果选了 `--target cli`，直接运行安装器输出的路径，或为当前终端设置别名：
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.1.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.2.0/agent-quota"'
 agent-quota --version
 ```
 
@@ -149,7 +147,7 @@ agent-quota --version
 
 - Codex 使用 `account/rateLimits/read`；Claude Code 隔离运行 `/usage`，仅在命令失败且原因不明确时用 `auth status` 辅助判断登录状态；Antigravity 使用 `agy usage --json`。工具不直接读取登录凭证，各 CLI 自行连接官方服务。
 - 自动选择语言时，依次读取 Hermes 的 `display.language`、区域环境变量，以及 macOS 首选语言的第一项（CoreFoundation `CFLocaleCopyPreferredLanguages` / `Locale.preferredLanguages`）。
-- 各家 CLI 只拿到主目录、用户、临时目录、区域、代理和 XDG 目录变量，`PATH` 是重新组装、逐一检查过的系统与工具目录，而不是原样继承；`CODEX_HOME` 只传给 Codex，`CLAUDE_CONFIG_DIR` 只传给 Claude Code，不传递 API 密钥。Hermes 和 Claude Code 插件启动程序时，也只转发这些变量。
+- 各家 CLI 只拿到主目录、用户、临时目录、区域、代理和 XDG 目录变量，`PATH` 是重新组装、逐一检查过的系统与工具目录，而不是原样继承；`CODEX_HOME` 只传给 Codex，`CLAUDE_CONFIG_DIR` 只传给 Claude Code，不传递 API 密钥。Hermes 插件通过子进程转发这些变量，Claude Code 插件在单进程内直接执行，两者传给各家 CLI 的均是同一套白名单变量。
 - 未设置代理环境变量时，读取 macOS 系统设置中的 HTTP/HTTPS 代理及例外列表，转给各家 CLI；不读取代理凭据、SOCKS 或自动代理配置（PAC）。
 - **自定义配置**：`CODEX_HOME`、`CLAUDE_CONFIG_DIR` 请使用自己拥有且不允许组或其他用户写入的绝对目录（非临时目录，父目录也需可信）。不安全时该服务停止查询并在报告中指出对应变量，不切换到默认账户。Antigravity 登录请运行 `agy login`。
 - 只启用本机可信客户端，MCP 使用 stdio，不监听端口。远程主机或沙箱可能无法访问 Mac 的 CLI；共享工作区成员可能看到用量。
@@ -162,8 +160,8 @@ agent-quota --version
 
 ### 技术细节
 
-- **MCP 并发**：同一进程内重叠的 `acc_usage` 请求共享一次额度查询，各自选择语言和布局。查询期间仍可响应 `ping` 和 `tools/list`。取消通知只撤销对应请求的回复，不会中断凭证刷新或模型调用检测。服务忽略空白行，其他无法解析的 JSON 返回 `-32700`。最多同时等待 128 个查询请求。
-- `acc_usage` 的 `language`、`layout` 值无效或含未知字段时，返回 `isError: true` 的工具结果，不发起查询。未知工具或请求结构错误仍返回协议错误。
+- **MCP 并发**：同一进程内重叠的 `acc_usage` 请求共享一次额度查询与结果渲染。查询期间仍可响应 `ping` 和 `tools/list`。取消通知只撤销对应请求的回复，不会中断凭证刷新或模型调用检测。服务忽略空白行，其他无法解析的 JSON 返回 `-32700`。最多同时等待 128 个查询请求。
+- `acc_usage` 不接受参数；收到任何参数字段时返回 `isError: true` 的工具结果，不发起查询。未知工具或请求结构错误仍返回协议错误。
 - **超时**：Codex、Antigravity 和 Claude 的查询超时分别为 20、22 和 20 秒，Claude 额外登录诊断最多 4 秒。
 - **运行方式**：Agent Quota 是只用 Python 标准库的程序（Python 3.9+，通过 ctypes 调用系统的 ICU、CoreFoundation 和 CFNetwork），启动时总带 `-I -X utf8`。Hermes 用自带的 Python 运行插件目录里的程序，Claude Code 插件和 MCP / 终端版用 `/usr/bin/python3`。
 - **缓存位置**：Hermes 把字节码缓存在当前配置的 `cache/agent-quota/pycache`，Claude Code 插件在插件数据目录（`${CLAUDE_PLUGIN_DATA}`）的 `cache/pycache`；目录不安全（不归当前用户或他人可写）时不写缓存。缓存不存放额度或登录信息。3.0 之前的版本在这些目录里留下的 Swift 程序和 `swift-modules`（约 100 MB）会在首次成功查询后自动删除；MCP / 终端旧版本目录保留，确认不再使用后可手动删除。
@@ -171,9 +169,9 @@ agent-quota --version
 
 ## 本地开发
 
-仓库目录为 `agent-quota`。程序在 `agent_quota/`（入口 `agent_quota/cli.py`，启动脚本 `agent-quota`）；测试在 `Tests/`；根目录另有插件和安装器需要的入口文件，插件图标在 `.claude-plugin/icon.png`。`install.command` 调用 `install_agent_quota.py`。结构、约定与 Swift 时代沿用下来的行为说明见 [docs/development.md](docs/development.md)。以下命令在仓库根目录运行，安装测试使用临时目录。
+仓库目录为 `agent-quota`。程序在 `agent_quota/`（入口 `agent_quota/cli.py`，启动脚本 `agent-quota`）；测试在 `Tests/`；根目录另有插件和安装器需要的入口文件，插件图标在 `.claude-plugin/icon.png`。`install.command` 调用 `install_agent_quota.py`。结构、约定与 macOS 系统库说明见 [docs/development.md](docs/development.md)。以下命令在仓库根目录运行，安装测试使用临时目录。
 
-以下离线测试包括安装器、解析与排版、Hermes 适配器、Claude Code hook、CLI、MCP，以及覆盖历史修复与隐式不变量的确定性属性测试。默认跳过可选的 Python SDK 测试，以及与冻结的 Swift 2.7.0 参照实现（`Tests/reference/`）逐字节对比的测试（需要 Swift 6，设 `AGENT_QUOTA_PARITY_TEST=1` 启用）。
+以下离线测试包括安装器、解析与排版、Hermes 适配器、Claude Code hook、CLI、MCP，以及覆盖历史修复与隐式不变量的确定性属性测试。默认跳过可选的 Python SDK 测试。
 
 版本号只在 `plugin.yaml` 修改，再运行 `python3 -B build_support.py --update-docs` 更新示例、`.claude-plugin/plugin.json` 和 `agent_quota/constants.py`。
 

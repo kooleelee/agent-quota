@@ -1,4 +1,4 @@
-"""Claude Code /acc hook and plugin manifests. Offline: a stub runtime, never a real quota CLI."""
+"""Claude Code /acc single-process hook and plugin manifests. Offline: stub fetch, never a real quota CLI."""
 import json
 import os
 from pathlib import Path
@@ -6,10 +6,14 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from agent_quota import models  # noqa: E402
 spec = spec_from_file_location('claude_hook_under_test', ROOT/'claude_hook.py')
 hook = module_from_spec(spec)
 spec.loader.exec_module(hook)
@@ -18,17 +22,13 @@ build = module_from_spec(build_spec)
 build_spec.loader.exec_module(build)
 
 
-class StubRuntime:
-    def __init__(self, language='en', report='report'):
-        self.language, self.report, self.calls, self.environ = language, report, [], None
-
-    def _language(self, preference, environ=None):
-        self.environ = environ
-        return self.language
-
-    def run_report(self, cache, args, *, chinese):
-        self.calls.append((cache, args, chinese))
-        return self.report
+def sample_rows():
+    win = models.QuotaWindow(('hours', 5), 0.97, models.UNTOUCHED)
+    return {
+        models.CODEX.id: ('snapshot', models.ProviderSnapshot([models.QuotaGroup('Codex', [win])])),
+        models.CLAUDE_CODE.id: ('failure', models.CLI_NOT_FOUND),
+        models.ANTIGRAVITY.id: ('failure', models.CLI_NOT_FOUND),
+    }
 
 
 def event(name='agent-quota:acc', args=''):
@@ -37,64 +37,116 @@ def event(name='agent-quota:acc', args=''):
 
 
 class HookTests(unittest.TestCase):
+    def setUp(self):
+        self._saved_pycache = (sys.pycache_prefix, sys.dont_write_bytecode)
+        self.addCleanup(self._restore_pycache)
+
+    def _restore_pycache(self):
+        sys.pycache_prefix, sys.dont_write_bytecode = self._saved_pycache
+
     def test_parse(self):
-        self.assertEqual(hook.parse(''), (None, None))
-        self.assertEqual(hook.parse(' ZH '), ('zh', None))
-        self.assertEqual(hook.parse('monospace en'), ('en', 'monospace'))
-        self.assertEqual(hook.parse('--layout chat zh'), ('zh', 'chat'))
-        for bad in ('fr', 'zh en', 'chat monospace', '--layout', '--layout zh', 'zh --mcp', 'zh; rm'):
-            self.assertIsNone(hook.parse(bad), bad)
+        for ok in (None, '', '   ', '\t\n '):
+            self.assertTrue(hook.parse(ok), repr(ok))
+        for bad in ('zh', 'en', 'chat', 'monospace', '--layout chat', 'fr', 'zh en', 'zh --mcp', 'zh; rm', False, 0, []):
+            self.assertFalse(hook.parse(bad), repr(bad))
 
     def test_blocks_with_report_and_hides_prompt(self):
-        runtime = StubRuntime(report='Remaining\nCodex')
-        output = json.loads(hook.answer(event(), '/data', {}, runtime))
+        calls = []
+        output = json.loads(hook.answer(event(), '', {'LANG': 'en_US.UTF-8'}, fetch=lambda: calls.append(1) or sample_rows()))
         self.assertEqual(output['decision'], 'block')
-        self.assertEqual(output['reason'], 'Remaining\nCodex')
+        self.assertIn('Remaining\u00a0\u00a0\u2800', output['reason'])
+        self.assertIn('Codex', output['reason'])
+        self.assertIn('𝟿𝟽%', output['reason'])
         self.assertEqual(output['hookSpecificOutput'],
                          {'hookEventName': 'UserPromptExpansion', 'suppressOriginalPrompt': True})
-        self.assertEqual(runtime.calls, [(Path('/data/cache'), ['en', '--layout', 'chat'], False)])
+        self.assertEqual(calls, [1])
 
     def test_layout_and_language(self):
-        cases = [({'CLAUDE_CODE_ENTRYPOINT': 'cli'}, '', ['en', '--layout', 'monospace']),
-                 ({'CLAUDE_CODE_ENTRYPOINT': 'claude-desktop'}, '', ['en', '--layout', 'chat']),
-                 ({'CLAUDE_CODE_ENTRYPOINT': 'cli'}, 'zh chat', ['zh', '--layout', 'chat']),
-                 ({}, 'monospace', ['en', '--layout', 'monospace'])]
-        for environ, args, expected in cases:
-            runtime = StubRuntime()
-            hook.answer(event(args=args), '/data', environ, runtime)
-            self.assertEqual(runtime.calls[0][1], expected, (environ, args))
-            self.assertEqual(runtime.calls[0][2], expected[0] == 'zh')
+        cases = [({'CLAUDE_CODE_ENTRYPOINT': 'cli', 'LANG': 'en_US.UTF-8'}, 'Remaining          Resets in'),
+                 ({'CLAUDE_CODE_ENTRYPOINT': 'claude-desktop', 'LANG': 'en_US.UTF-8'}, 'Remaining\u00a0\u00a0\u2800'),
+                 ({'CLAUDE_CODE_ENTRYPOINT': 'cli', 'LANG': 'zh_CN.UTF-8'}, '剩余额度           距重置'),
+                 ({'LANG': 'zh_CN.UTF-8'}, '剩余额度\u00a0\u00a0\u00a0\u00a0\u2800')]
+        for environ, expected in cases:
+            output = json.loads(hook.answer(event(args='   '), '', environ, fetch=sample_rows))
+            self.assertTrue(output['reason'].startswith(expected), (environ, output['reason']))
 
     def test_short_name(self):
-        runtime = StubRuntime()
-        self.assertIn('block', hook.answer(event('acc'), '/data', {}, runtime))
-        self.assertEqual(len(runtime.calls), 1)
+        calls = []
+        self.assertIn('block', hook.answer(event('acc'), '', {'LANG': 'en_US.UTF-8'}, fetch=lambda: calls.append(1) or sample_rows()))
+        self.assertEqual(len(calls), 1)
 
-    def test_invalid_input_never_queries(self):
-        for args in ('fr', 'zh en', '--mcp'):
-            runtime = StubRuntime()
-            reason = json.loads(hook.answer(event(args=args), '/data', {}, runtime))['reason']
-            self.assertIn('Usage', reason)
-            self.assertEqual(runtime.calls, [])
+    def test_arguments_rejected_without_query(self):
+        for args in ('zh', 'en', 'chat', 'monospace', '--layout chat', 'fr', '--mcp'):
+            calls = []
+            reason = json.loads(hook.answer(event(args=args), '', {'LANG': 'en_US.UTF-8'}, fetch=lambda: calls.append(1) or sample_rows()))['reason']
+            self.assertEqual(reason, 'Usage: /acc')
+            self.assertEqual(calls, [])
 
     def test_without_data_folder_runs_without_cache(self):
         for data in ('', 'relative'):
-            runtime = StubRuntime()
-            self.assertEqual(json.loads(hook.answer(event(), data, {}, runtime))['reason'], 'report')
-            self.assertEqual(runtime.calls, [(None, ['en', '--layout', 'chat'], False)])
-        runtime = StubRuntime(language='zh')
-        self.assertIn('用法', json.loads(hook.answer(event(args='x'), '/data', {}, runtime))['reason'])
+            sys.pycache_prefix, sys.dont_write_bytecode = None, True
+            reason = json.loads(hook.answer(event(), data, {'LANG': 'en_US.UTF-8'}, fetch=sample_rows))['reason']
+            self.assertIn('Codex', reason)
+            self.assertIsNone(sys.pycache_prefix)
+            self.assertTrue(sys.dont_write_bytecode)
+        self.assertEqual(json.loads(hook.answer(event(args='x'), '', {'LANG': 'zh_CN.UTF-8'}, fetch=sample_rows))['reason'], '用法：/acc')
+
+    def test_private_cache_enables_pycache_and_cleans_swift_leftovers(self):
+        with tempfile.TemporaryDirectory() as td:
+            data = Path(td).resolve()
+            data.chmod(0o700)
+            cache = data / 'cache'
+            cache.mkdir(mode=0o700)
+            (cache / 'swift-modules' / 'deep').mkdir(parents=True)
+            (cache / 'swift-modules' / 'deep' / 'x.pcm').write_text('x')
+            old_bin = cache / ('a' * 64)
+            keep = cache / 'notes.txt'
+            old_bin.write_text('x'); keep.write_text('keep')
+            outside = data / 'outside'
+            outside.mkdir(); (outside / 'file').write_text('keep')
+            link = cache / ('b' * 64)
+            link.symlink_to(outside / 'file')
+
+            sys.pycache_prefix, sys.dont_write_bytecode = None, True
+            reason = json.loads(hook.answer(event(), str(data), {'LANG': 'en_US.UTF-8'}, fetch=sample_rows))['reason']
+            self.assertIn('Codex', reason)
+            self.assertEqual(sys.pycache_prefix, str(cache / 'pycache'))
+            self.assertFalse(sys.dont_write_bytecode)
+            self.assertFalse((cache / 'swift-modules').exists())
+            self.assertFalse(old_bin.exists())
+            self.assertTrue(keep.exists())
+            self.assertTrue(link.is_symlink() and (outside / 'file').exists())
+
+    def test_unsafe_cache_never_enables_bytecode_or_deletes_anything(self):
+        with tempfile.TemporaryDirectory() as td:
+            data = Path(td).resolve()
+            data.chmod(0o700)
+            cache = data / 'cache'
+            cache.mkdir(mode=0o700)
+            cache.chmod(0o777)
+            marker = cache / ('a' * 64)
+            marker.write_text('x')
+            sys.pycache_prefix, sys.dont_write_bytecode = None, True
+            hook.answer(event(), str(data), {'LANG': 'en_US.UTF-8'}, fetch=sample_rows)
+            self.assertIsNone(sys.pycache_prefix)
+            self.assertTrue(sys.dont_write_bytecode)
+            self.assertTrue(marker.exists())
+
+    def test_other_platforms_and_fetch_error(self):
+        with patch.object(hook.sys, 'platform', 'linux'):
+            en = json.loads(hook.answer(event(), '', {'LANG': 'en_US.UTF-8'}, fetch=sample_rows))['reason']
+            zh = json.loads(hook.answer(event(), '', {'LANG': 'zh_CN.UTF-8'}, fetch=sample_rows))['reason']
+            self.assertIn('macOS', en)
+            self.assertIn('macOS', zh)
+        fail = json.loads(hook.answer(event(), '', {'LANG': 'en_US.UTF-8'}, fetch=lambda: (_ for _ in ()).throw(RuntimeError('boom'))))['reason']
+        self.assertIn('could not run', fail)
 
     def test_unrelated_events_pass_through(self):
-        runtime = StubRuntime()
+        calls = []
         for other in (None, [], {'hook_event_name': 'UserPromptSubmit', 'prompt': '/acc'},
                       event('other-plugin:acc'), event('accept')):
-            self.assertEqual(hook.answer(other, '/data', {}, runtime), '')
-        self.assertEqual(runtime.calls, [])
-
-    def test_empty_report(self):
-        reason = json.loads(hook.answer(event(), '/data', {}, StubRuntime(report='')))['reason']
-        self.assertIn('no output', reason)
+            self.assertEqual(hook.answer(other, '', {}, fetch=lambda: calls.append(1) or sample_rows()), '')
+        self.assertEqual(calls, [])
 
     def run_script(self, stdin, *args, env=None):
         # The command line from hooks/hooks.json, so its interpreter flags are tested too.
@@ -103,11 +155,6 @@ class HookTests(unittest.TestCase):
         return subprocess.run([*shlex.split(command), *args], input=stdin, capture_output=True, text=True, timeout=30,
                               cwd='/', env=env)
 
-    def test_script_loads_real_adapter(self):
-        result = self.run_script(json.dumps(event(args='fr')), '/data')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Usage', json.loads(result.stdout)['reason'])
-
     def test_script_starts_under_locales_without_a_codeset(self):
         # Python 3.9 stops before running any code under LANG=zh_CN unless it runs with -X utf8.
         for lang in ('zh_CN', 'en_US', 'de_DE', 'C', 'zh_CN.UTF-8'):
@@ -115,17 +162,9 @@ class HookTests(unittest.TestCase):
                 result = self.run_script(json.dumps(event(args='x')), '/data', env={'PATH': '/usr/bin:/bin', 'LANG': lang})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 reason = json.loads(result.stdout)['reason']
-                self.assertIn('用法' if lang.startswith('zh') else 'Usage', reason)
-
-    def test_language_uses_given_environment(self):
-        runtime = StubRuntime()
-        environ = {'LANG': 'zh_CN.UTF-8'}
-        hook.answer(event(), '/data', environ, runtime)
-        self.assertIs(runtime.environ, environ)
-        self.assertEqual(hook.load_runtime()._language(None, environ), 'zh')
+                self.assertEqual(reason, '用法：/acc' if lang.startswith('zh') else 'Usage: /acc')
 
     def test_empty_argument_falls_back_to_variable(self):
-        from unittest.mock import patch
         import io
         seen = []
         with patch.object(hook, 'answer', lambda event, data, environ: seen.append(data) or ''), \
@@ -138,9 +177,9 @@ class HookTests(unittest.TestCase):
     def test_session_start_prints_nothing(self):
         # Hook configs from before 3.0 also sent SessionStart; its output would reach Claude's context.
         start = {'hook_event_name': 'SessionStart', 'source': 'startup'}
-        runtime = StubRuntime()
-        self.assertEqual(hook.answer(start, '/data', {}, runtime), '')
-        self.assertEqual(runtime.calls, [])
+        calls = []
+        self.assertEqual(hook.answer(start, '', {}, fetch=lambda: calls.append(1) or sample_rows()), '')
+        self.assertEqual(calls, [])
         result = self.run_script(json.dumps(start), '/data')
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
 
@@ -170,7 +209,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(set(entry['matcher'].split('|')), set(hook.COMMANDS))
         (command,) = entry['hooks']
         self.assertEqual(command['onFailure'], 'block')
-        # The adapter allows QUERY_TIMEOUT + 15 s for the program; the hook must outlast it.
+        # The hook allows QUERY_TIMEOUT + 15 s for queries; hooks.json timeout must outlast it.
         self.assertGreaterEqual(command['timeout'], build.QUERY_TIMEOUT + 20)
         self.assertIn('/usr/bin/python3 -I -B -X utf8 ', command['command'])
         self.assertIn('${CLAUDE_PLUGIN_ROOT}/claude_hook.py', command['command'])
@@ -183,6 +222,7 @@ class ManifestTests(unittest.TestCase):
         front = re.match(r'---\n(.*?)\n---\n', text, re.S)[1]
         self.assertIn('name: acc', front)
         self.assertIn('disable-model-invocation: true', front)
+        self.assertNotIn('argument-hint', front)
 
 
 if __name__ == '__main__':

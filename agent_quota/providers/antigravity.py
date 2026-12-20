@@ -10,7 +10,7 @@ from ..text import WHITESPACES_AND_NEWLINES, trim
 _CTRL_SPACE, _RANK = bytes(range(33)), {AUTH_REQUIRED: 3, TIMEOUT: 2, NETWORK_FAILURE: 1}
 _WIN_FAST = {'5h': (0, ('hours', 5)), 'daily': (1, ('days', 1)), '24h': (1, ('days', 1)), '1d': (1, ('days', 1)), 'weekly': (2, ('days', 7)), '7d': (2, ('days', 7))}
 _KW_RE, _WIN_RE = re.compile(rb'"(?:command|status|error|message)"', re.I), re.compile(rb'([0-9]+)([dhm])\Z')
-_SKIP_LINE_RE, _EXPLICIT_ERR_RE = re.compile(rb"(?:usage:|run '|try ')", re.I), re.compile(rb'(?:error:|failed to |fatal:|[EF][0-9]{4}[ \t])', re.I)
+_SKIP_LINE_RE, _EXPLICIT_ERR_RE = re.compile(rb"(?:usage:|run '|try ')", re.I), re.compile(rb'(?:(?i:error:|failed to |fatal:)|[EF][0-9]{4}[ \t])')
 
 
 class AntigravityProvider:

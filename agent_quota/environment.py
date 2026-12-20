@@ -1,7 +1,6 @@
 """Safe CLI discovery, canonical path validation, and whitelisted child environment."""
 import os, pwd, re, stat, sys, threading, time
 from .models import INVALID_CONFIGURATION, ProviderError
-from .text import swift_lower
 
 FIXTURES, SYSTEM_SAFE_PATHS = False, ('/usr/bin', '/bin', '/usr/sbin', '/sbin')
 ALLOWED_ENVIRONMENT_KEYS = ('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
@@ -10,7 +9,8 @@ PROXY_ENVIRONMENT_KEYS, _COERCED_LC_CTYPE = ('HTTP_PROXY', 'HTTPS_PROXY', 'http_
 _TEMP_ROOTS = frozenset(('/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp'))
 _NAT_SPLIT, _EX_RE = re.compile(r'([0-9]+)'), re.compile(r'[A-Za-z0-9.\-:/]{1,253}')
 _DNS_RE = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*')
-_cache, _proxy_lock, _proxy_cache = {}, threading.Lock(), [-1.0, {}]
+_cache, _cache_lock, _proxy_lock, _proxy_cache, _MISS = {}, threading.RLock(), threading.Lock(), [-1.0, {}], object()
+TRUSTED_CACHE_TTL, _trusted_cache = 60.0, [-1.0, None, ()]
 
 
 class ResolvedExecutable:
@@ -24,8 +24,10 @@ def _repair(text):
 
 
 def _once(key, fn):
-    if key not in _cache: _cache[key] = fn()
-    return _cache[key]
+    if (hit := _cache.get(key, _MISS)) is not _MISS: return hit
+    with _cache_lock:
+        if key not in _cache: _cache[key] = fn()
+        return _cache[key]
 def home_directory():
     def _get():
         try: return pwd.getpwuid(os.getuid()).pw_dir
@@ -66,9 +68,9 @@ def is_inside_forbidden_temp(path):
                 if segs: segs.pop()
             elif s != '.': segs.append(s)
         for raw in ('/' + '/'.join(segs), resolve_symlinks(tmp)):
-            if (p := swift_lower(raw).rstrip('/') or '/') != '/' and p not in prefixes: prefixes.append(p)
+            if (p := raw.lower().rstrip('/') or '/') != '/' and p not in prefixes: prefixes.append(p)
         return tuple(prefixes)
-    low = swift_lower(path)
+    low = path.lower()
     return any(low == p or low.startswith(p + '/') for p in _once('temp_pfx', _get))
 
 
@@ -102,7 +104,7 @@ def _resolve_and_validate(raw, allow_file, allow_temp):
             if target.startswith('/'): resolved = []
             queue.extend(p for p in reversed(target.split('/')) if p)
         elif kind == stat.S_IFDIR:
-            if not _is_safe_owner(info, uid, allow_temp and swift_lower(cur) in _TEMP_ROOTS): return None
+            if not _is_safe_owner(info, uid, allow_temp and cur.lower() in _TEMP_ROOTS): return None
             resolved.append(comp)
         elif not queue and allow_file and kind == stat.S_IFREG: return (cur, True) if _is_safe_owner(info, uid) else None
         else: return None
@@ -136,9 +138,11 @@ def find_executable_resolved(name):
         if (found := probe(d)): return found
     h = home_directory()
     for root, bdir in ((h + '/.nvm/versions/node', 'bin'), (h + '/Library/Application Support/fnm/node-versions', 'installation/bin'), (h + '/.local/share/fnm/node-versions', 'installation/bin')):
-        try: os.lstat(root); names = [e.decode('utf-8', 'replace') for e in os.listdir(os.fsencode(root))]
+        try: os.lstat(root)
         except (OSError, ValueError): continue
         if safe_canonical_directory(root) is None: continue
+        try: names = [e.decode('utf-8', 'replace') for e in os.listdir(os.fsencode(root))]
+        except (OSError, ValueError): continue
         for entry in sorted(names, key=_natural_key, reverse=True)[:64]:
             if (found := probe(f'{root}/{entry}/{bdir}')): return found
     for d in (*(posix_env('PATH') or '').split(':'), *legacy_fallback_paths()):
@@ -161,7 +165,11 @@ def provider_environment(provider, extra_safe_path_dirs):
                 _proxy_cache[1], _proxy_cache[0] = system_proxy_environment(system_proxy_settings()), now
             for k, v in _proxy_cache[1].items(): env.setdefault(k, v)
     env.setdefault('HOME', home_directory()); env.setdefault('LANG', 'en_US.UTF-8')
-    trusted = _once('trusted', lambda: [d for p in trusted_tool_paths() if (d := safe_canonical_directory(p, FIXTURES))])
+    now = time.monotonic()
+    with _cache_lock:
+        if _trusted_cache[0] < 0 or _trusted_cache[1] != FIXTURES or now - _trusted_cache[0] >= TRUSTED_CACHE_TTL:
+            _trusted_cache[:] = [now, FIXTURES, tuple(d for p in trusted_tool_paths() if (d := safe_canonical_directory(p, FIXTURES)))]
+        trusted = _trusted_cache[2]
     parts = list(SYSTEM_SAFE_PATHS)
     for d in extra_safe_path_dirs or ():
         if d not in parts and (c := safe_canonical_directory(d, FIXTURES)) and c not in parts: parts.append(c)
@@ -178,7 +186,7 @@ def provider_environment(provider, extra_safe_path_dirs):
 def _host(raw):
     if not (sub := raw.strip(' \t')): return None
     if len(sub) <= 253 and _DNS_RE.fullmatch(sub) is not None: return sub
-    if 2 <= len(sub) <= 45 and ':' in sub and not any(ord(c) < 32 or ord(c) == 127 for c in sub):
+    if 2 <= len(sub) <= 45 and ':' in sub and '%' not in sub and not any(ord(c) < 32 or ord(c) == 127 for c in sub):
         import _socket
         try: _socket.inet_pton(_socket.AF_INET6, sub); return '[' + sub + ']'
         except (OSError, ValueError, UnicodeError): return None

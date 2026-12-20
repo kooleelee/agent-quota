@@ -1,4 +1,4 @@
-"""Swift String semantics: pooled ICU grapheme clusters, NFC canonical keys, fixed-point sanitizer."""
+"""Unicode text helpers: pooled ICU grapheme clusters, NFC canonical keys, fixed-point sanitizer."""
 import re, threading, unicodedata
 
 WHITESPACES = frozenset('\t\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000')
@@ -18,11 +18,9 @@ def trim(text, characters):
 
 
 def canonical(text): return text if text.isascii() else unicodedata.normalize('NFC', text)
-def swift_lower(text): return text.lower() if '\u03a3' not in text else ''.join(c.lower() for c in text)
 def strip_ansi(text): return _ANSI_RE.sub('', text) if '\x1b' in text else text
 def graphemes(text): b = grapheme_boundaries(text); return [text[a:c] for a, c in zip(b, b[1:])]
 def grapheme_count(text): return len(grapheme_boundaries(text)) - 1
-def grapheme_prefix(text, count): b = grapheme_boundaries(text); return text[:b[min(count, len(b) - 1)]]
 
 
 def _load_icu():

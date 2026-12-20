@@ -103,8 +103,8 @@ while [ ! -e release ] && [ "$i" -lt 120 ]; do
 done
 if [ "$1"'''))
         with self.server() as (send, receive):
-            send('tools/call',1,name='acc_usage',arguments={'language':'en','layout':'monospace'})
-            send('tools/call','1',name='acc_usage',arguments={'language':'zh','layout':'chat'})
+            send('tools/call',1,name='acc_usage',arguments={})
+            send('tools/call','1',name='acc_usage')
             send('tools/call',3,name='acc_usage')
             send('notifications/cancelled',requestId=3)
             # Canonically equivalent strings are distinct JSON-RPC IDs, including for cancellation.
@@ -121,8 +121,8 @@ if [ "$1"'''))
             replies = [receive() for _ in range(5)]
             self.assertCountEqual([r['id'] for r in replies], [1, '1', 'é', 'e\u0301', 'cancel-é'])
             reports = {r['id']:r['result']['content'][0]['text'] for r in replies}
-            self.assertIn('Remaining          Resets in',reports[1])
-            self.assertIn('剩余额度\u00a0',reports['1'])
+            self.assertIn('Remaining\u00a0\u00a0\u2800',reports[1])
+            self.assertEqual(reports[1], reports['1'])
             self.assertEqual(self.log.read_text().count('-p /usage'),1)
             self.assertEqual(self.log.read_text().count('usage --json'),1)
 
@@ -131,16 +131,16 @@ if [ "$1"'''))
         with self.server() as (send,receive):
             send('tools/call',1,name='acc_usage')
             send('notifications/cancelled',requestId=1)
-            send('tools/call',2,name='acc_usage',arguments={'language':'en'})
+            send('tools/call',2,name='acc_usage')
             first = receive()
             self.assertEqual(first['id'],2)
             self.assertIn('Model call detected',str(first))
-            send('tools/call',3,name='acc_usage',arguments={'language':'en'})
+            send('tools/call',3,name='acc_usage')
             self.assertIn('Model call detected',str(receive()))
         self.assertEqual(self.log.read_text().count('-p /usage'),1)
 
     def test_pause(self):
-        request = dict(jsonrpc='2.0',method='tools/call',params={'name':'acc_usage','arguments':{'language':'en'}})
+        request = dict(jsonrpc='2.0',method='tools/call',params={'name':'acc_usage'})
         for signal in ({'num_turns':1}, {'total_cost_usd':0.1}, {'local_command':'other'},
                        {'num_turns':1,'result':{}}, {'total_cost_usd':0.1,'num_turns':'1'}):
             with self.subTest(signal=signal):
@@ -159,7 +159,7 @@ if [ "$1"'''))
     def test_pause_with_trailing_json(self):
         # A later status line must not mask an earlier billable turn.
         self.fixture('claude', '{"num_turns":1}\n{"type":"status"}')
-        request = dict(jsonrpc='2.0', method='tools/call', params={'name':'acc_usage','arguments':{'language':'en'}})
+        request = dict(jsonrpc='2.0', method='tools/call', params={'name':'acc_usage'})
         payload = ''.join(json.dumps(dict(request, id=i))+'\n' for i in (1, 2))
         p = self.invoke('--mcp', data=payload)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -300,16 +300,15 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"rateLimits":{"primary":{"used
             for i, params in enumerate(({}, {'name':'unknown'}, {'name':'acc_usage','arguments':[]}), 2):
                 send('tools/call', i, **params)
                 self.assertEqual(receive()['error']['code'], -32602)
-            for i, args in enumerate(({'language':'fr'}, {'layout':'wide'}, {'language':None},
-                                      {'layout':False}, {'unexpected':'private'}), 5):
+            for i, args in enumerate(({'language':'en'}, {'layout':'chat'}, {'language':'fr'}, {'layout':'wide'},
+                                      {'language':None}, {'layout':False}, {'unexpected':'private'}), 5):
                 send('tools/call', i, name='acc_usage', arguments=args)
                 reply = receive()
                 self.assertEqual(reply['id'], i)
                 self.assertNotIn('error', reply)
                 self.assertIs(reply['result']['isError'], True)
                 text = reply['result']['content'][0]['text']
-                self.assertIn('language', text)
-                self.assertIn('layout', text)
+                self.assertIn('no arguments', text)
                 self.assertNotIn('private', text)
         self.assertEqual(self.log.read_text(), '')
 

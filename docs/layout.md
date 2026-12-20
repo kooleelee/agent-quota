@@ -61,7 +61,7 @@
 
 ### 如何验证
 
-- `Tests/test_core.py` 的 `LayoutTests` 用 CoreText 在系统字体、Helvetica Neue、Arial、等宽系统字体、Menlo 中测量各行时间列的起点，并模拟 WhatsApp 的替换规则，要求数据行偏差小于 3pt、表头偏差小于 5pt，并打印每种字体的实际偏差。
+- `Tests/test_core.py` 的 `LayoutTests` 用 CoreText 在系统字体、Helvetica Neue、Arial、等宽系统字体、Menlo 中测量各行时间列的起点，并模拟 WhatsApp 的替换规则，要求数据行偏差小于 3pt、表头偏差小于 5pt，超限时报告实际偏差。
 - `Tests/test_runtime.py`、`Tests/test_core.py` 检查表头的字符组成，以及聊天输出中没有连续的 ASCII 空格。
 - 想在真实客户端上核对，就截图后对比时间列和「距重置」的横坐标；用 SF Mono 测得的数值与 iPhone 截图吻合（预测 228px，实测 230px）。
 
@@ -114,7 +114,7 @@ The gap mirrors a row: one U+00A0 per separator and one U+2800 per bar cell. In 
 
 ### Verification
 
-- `LayoutTests` in `Tests/test_core.py` measures the reset column with CoreText in the system font, Helvetica Neue, Arial, the monospaced system font and Menlo, also after the WhatsApp rewrite. Rows must stay within 3pt and the header within 5pt; the test prints the drift per font.
+- `LayoutTests` in `Tests/test_core.py` measures the reset column with CoreText in the system font, Helvetica Neue, Arial, the monospaced system font and Menlo, also after the WhatsApp rewrite. Rows must stay within 3pt and the header within 5pt, reporting the drift on failure.
 - `Tests/test_runtime.py` and `Tests/test_core.py` check the header characters and that chat output has no double ASCII spaces.
 - To check a real client, compare the x position of the reset column in a screenshot. SF Mono measurements matched an iPhone screenshot (228px predicted, 230px observed).
 

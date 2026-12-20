@@ -126,7 +126,7 @@ class CorePropertyTests(unittest.TestCase):
             valid = r.choice(['', 'auto', 'AUTO', 'zh', 'en', 'zh-CN', 'zh_Hans_CN', 'pt-BR', 'yue'])
             self.assertTrue(is_language_preference(valid), valid)
             for bad in (valid + '\n', valid + '\r\n', '-' + word(r, 1, 4), '../' + valid, valid + ' extra', 'x', 'abcd',
-                        'zh-toolongsubtag9'):
+                        'zh-toolongsubtag9', '\u212ao', 'e\u017f', 'en-\u212a'):
                 self.assertFalse(is_language_preference(bad), repr(bad))
 
     # Module 2: sanitizer and models (2.1-2.4)
@@ -409,6 +409,10 @@ class CorePropertyTests(unittest.TestCase):
         for _ in range(500):
             buf = b''.join(r.choice(pieces) for _ in range(r.randint(1, 10)))
             self.assertEqual(jsonvalue.scan_object_spans(buf), ref_spans(buf), repr(buf))
+        # Deep pure-ASCII nesting must fall back to iterative scanning instead of raising RecursionError
+        deep = b'{"a":' * 1500 + b'1' + b'}' * 1500
+        self.assertEqual(jsonvalue.scan_object_spans(deep), ref_spans(deep))
+        self.assertIs(jsonvalue.parse(b'{"big":' + b'9' * 5000 + b'}'), jsonvalue.MISSING)
 
     def test_codex_canonical_duplicate_keys_last_wins_ce18(self):
         r = self.r
@@ -441,6 +445,13 @@ class CorePropertyTests(unittest.TestCase):
             payload = (first + b'\n' + clean + b'\n') if r.random() < 0.5 else (clean + b'\n' + first + b'\n')
             with self.assertRaises(claude_code.ModelCallDetected, msg=repr(payload)):
                 claude_code.parse_usage_command_output(payload, b'', 0, now)
+        # Deep ASCII JSON noise must never crash scan_object_spans and bypass model-call detection
+        deep_noise = b'WARN ' + b'{"a":' * 1500 + b'1' + b'}' * 1500 + b' {"num_turns":1}'
+        with self.assertRaises(claude_code.ModelCallDetected):
+            claude_code.parse_usage_command_output(deep_noise, b'', 0, now)
+        # Non-standard numeric strings must not pass string number parsing
+        self.assertIsNone(claude_code._string_number('nan(\u212a)'))
+        self.assertIsNone(claude_code._string_number('1_0'))
 
     def test_claude_dst_30min_multi_transition_and_span_cache_ce2_ce3_ce6(self):
         r = self.r
@@ -588,6 +599,36 @@ class CorePropertyTests(unittest.TestCase):
             blob = '\n'.join([*noise_pool, 'HTTP/2 401 Unauthorized', sup, 'I1206 done'])
             detail = antigravity.extract_meaningful_error_detail(blob)
             self.assertEqual(classify_bytes(detail.encode('utf-8')), models.AUTH_REQUIRED, (sup, detail))
+        # Lowercase e/f prefix must not be mistaken for uppercase glog E/F error lines
+        lower_glog = 'I1206 starting component\n' * 12 + 'e1234 not a glog error\nactual last line'
+        self.assertEqual(antigravity.extract_meaningful_error_detail(lower_glog), 'actual last line')
+
+    def test_macos_and_tz_concurrent_initialization(self):
+        from agent_quota import macos, tz as tzmod
+        errors = []
+        for _ in range(15):
+            macos._cf = macos._cfn = macos._libc = macos._proxy_cfkeys = macos._Range = None
+            tzmod._abbreviations = None
+            barrier = threading.Barrier(6)
+
+            def worker(idx):
+                try:
+                    barrier.wait()
+                    if idx % 3 == 0:
+                        macos.preferred_languages()
+                    elif idx % 3 == 1:
+                        tzmod.from_abbreviation('UTC')
+                    else:
+                        macos.system_proxy_settings()
+                except Exception as exc:
+                    errors.append((idx, type(exc).__name__, str(exc)))
+
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
 
     def test_chat_layout_whatsapp_invariance(self):
         r, now = self.r, 1797304080.0

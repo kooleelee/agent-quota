@@ -1,4 +1,4 @@
-"""JSONValue (Swift 2.7.0 parity): ordered Obj pairs, Int64/Double, depth 64, no lone surrogates."""
+"""Strict JSONValue parser: ordered Obj pairs, Int64/Double, depth 64, no lone surrogates."""
 import math, re
 
 MISSING, _INT64_MIN, _INT64_LIMIT, _DECODER, _RAW = object(), -(1 << 63), 1 << 63, None, None
@@ -22,6 +22,7 @@ def _float(text):
 
 
 def _int(text):
+    if len(text) > 20: return _float(text)
     val = int(text)
     return (-0.0 if val == 0 and text.startswith('-') else val) if _INT64_MIN <= val < _INT64_LIMIT else _float(text)
 
@@ -83,5 +84,5 @@ def scan_object_spans(data):
     text, spans, pos, n = data.decode('ascii'), [], 0, len(data)
     while pos < n and (start := text.find('{', pos)) >= 0:
         try: _, pos = _RAW(text, start); spans.append((start, pos))
-        except ValueError: tail, d = _scan_bytes(data, start); return spans + tail, d
+        except (ValueError, RecursionError): tail, d = _scan_bytes(data, start); return spans + tail, d
     return spans, 0

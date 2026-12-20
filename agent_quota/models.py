@@ -18,7 +18,7 @@ SLUG, CLAUDE_DIRECTORY = 'agent-quota', 'com.koolee.agent-quota.claude-cli'
 UNKNOWN_PERIOD, UNTOUCHED, UNKNOWN = ('unknown', 0), 'untouched', 'unknown'
 MAX_GROUPS_PER_PROVIDER, MAX_WINDOWS_PER_GROUP, TITLE_LIMIT = 16, 8, 24
 MIN_VALID_EPOCH, MAX_VALID_EPOCH, FULL_QUOTA_THRESHOLD = 86_400.0, 4_102_444_800.0, 0.999
-REFERENCE_DATE, _MAX_SAFE = 978_307_200.0, 365.0 * 100.0 * 86_400.0
+_MAX_SAFE = 365.0 * 100.0 * 86_400.0
 CLI_NOT_FOUND, INVALID_CONFIGURATION, AUTH_REQUIRED = 'cliNotFound', 'invalidConfiguration', 'authRequired'
 NETWORK_FAILURE, TIMEOUT, OUTPUT_LIMIT_EXCEEDED = 'networkFailure', 'timeout', 'outputLimitExceeded'
 INVALID_RESPONSE, PROCESS_FAILED, CANCELLED, PAUSED = 'invalidResponse', 'processFailed', 'cancelled', 'paused'
@@ -45,7 +45,6 @@ class ProviderError(Exception):
     def __init__(self, kind): super().__init__(kind); self.kind = kind
 
 
-def swift_date(seconds): return (seconds - REFERENCE_DATE) + REFERENCE_DATE
 def is_valid_epoch(seconds): return math.isfinite(seconds) and MIN_VALID_EPOCH < seconds < MAX_VALID_EPOCH
 def clamp_fraction(raw): return min(max(raw, 0.0), 1.0) if math.isfinite(raw) else 0.0
 
@@ -53,7 +52,7 @@ def clamp_fraction(raw): return min(max(raw, 0.0), 1.0) if math.isfinite(raw) el
 def reset_state(epoch, remaining_fraction):
     if epoch is None or not math.isfinite(epoch) or not epoch > MIN_VALID_EPOCH:
         return UNTOUCHED if remaining_fraction >= FULL_QUOTA_THRESHOLD else UNKNOWN
-    return Scheduled(swift_date(epoch)) if is_valid_epoch(epoch) else UNKNOWN
+    return Scheduled(float(epoch)) if is_valid_epoch(epoch) else UNKNOWN
 
 
 def rounded(value):
@@ -86,9 +85,9 @@ def parse_iso8601(raw):
     if m is None or (base := civil_to_epoch(*(int(m.group(i)) for i in range(1, 7)))) is None: return None
     frac, scale = 0.0, 0.1
     for d in (m.group(7) or b''): frac += (d - 48) * scale; scale *= 0.1
-    if m.group(8) is not None: return swift_date(float(base) + frac)
+    if m.group(8) is not None: return float(base) + frac
     oh, om = int(m.group(10)), int(m.group(11))
-    return None if oh > 23 or om > 59 else swift_date(float(base - (1 if m.group(9) == b'+' else -1) * (oh * 3600 + om * 60)) + frac)
+    return None if oh > 23 or om > 59 else float(base - (1 if m.group(9) == b'+' else -1) * (oh * 3600 + om * 60)) + frac
 
 
 def classify_failure(raw_detail): return ProviderError(classify_bytes(raw_detail.encode('utf-8', 'replace')))
@@ -121,7 +120,7 @@ def classify_bytes(b):
 def countdown_parts(state, now):
     if state is UNTOUCHED: return 0, 0, 0
     if state is UNKNOWN: return 1, 0, 0
-    raw = (state.epoch - REFERENCE_DATE) - (now - REFERENCE_DATE)
+    raw = state.epoch - now
     if not is_valid_epoch(state.epoch) or not math.isfinite(raw): return 1, 0, 0
     if raw <= 0: return 2, 0, 0
     d = int(min(max(raw, -_MAX_SAFE), _MAX_SAFE))

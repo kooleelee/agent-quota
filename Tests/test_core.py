@@ -111,6 +111,11 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(use_english('auto', {'LANG': 'C.UTF-8'}, ['zh-Hans-CN']))
         self.assertTrue(use_english(None, {}, []))
         self.assertTrue(use_english(None, {}, ['fr-FR', 'zh']))
+        self.assertFalse(use_english(' zh ', {'LANG': 'en_US.UTF-8'}, ['en']))
+        self.assertFalse(use_english('zh\u00a0', {'LANG': 'en_US.UTF-8'}, ['en']))
+        self.assertFalse(use_english(None, {'LANG': ' \u3000zh\t '}, ['en']))
+        self.assertTrue(use_english('\x1czh', {'LANG': 'en_US.UTF-8'}, ['en']))
+        self.assertFalse(is_language_preference('zh\u00a0'))
         for accepted in ('', 'auto', 'AUTO', 'zh', 'en', 'zh-CN', 'zh_Hans_CN', 'pt-BR', 'yue'):
             self.assertTrue(is_language_preference(accepted), accepted)
         for refused in ('oops', '-v', '--mcp', 'z', 'zh-', 'zh CN', '../zh', 'zh-toolongsubtag'):
@@ -263,6 +268,153 @@ class LayoutTests(unittest.TestCase):
                     self.assertLess(max(times) - min(times), 3, 'reset column drift')
                 finally:
                     text.cf.CFRelease(font)
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'ICU and CoreFoundation')
+class EdgeCaseTests(unittest.TestCase):
+    """Parser, timezone, proxy, and long-lived cache edge cases preserved as pure Python tests."""
+
+    def test_jsonvalue_edge_cases_and_escaping(self):
+        from agent_quota import jsonvalue as J
+        for bad in (b'{"s":"x",}', b'{"a":[1,2,]}', b'{"i":01}', b'{"i":+1}', b'{"n":.5}', b'{"n":1.}',
+                    b'{"n":1e400}', b'{"n":NaN}', b'{"n":Infinity}', b'{"s":"a\tb"}', b'{"s":"\\x"}',
+                    b'{"s":"\\udc00"}', b'{"s":"\\ud83d"}', b'{"s":"\\ud83d\\u0041"}', b'\xef\xbb\xbf{"s":"x"}',
+                    b'{"s":"x"} {}', b'', b'"a\\', b'[' * 65 + b']' * 65, b'[' * 2000 + b']' * 2000):
+            self.assertIs(J.parse(bad), J.MISSING, bad)
+        self.assertEqual(J.get(J.parse(b'{"s":"a","s":"b"}'), 's'), 'b')
+        self.assertEqual(J.get(J.parse(b'{"s":"\\uD83D\\uDE00"}'), 's'), '\U0001F600')
+        self.assertEqual(J.get(J.parse(b'{"s":"\xff"}'), 's'), '\ufffd')
+        self.assertEqual(J.int64(J.parse(b'1e2')), 100)
+        self.assertEqual(J.int64(J.parse(b'-0')), 0)
+        self.assertIsNone(J.int64(J.parse(b'1.5')))
+        self.assertEqual(J.escaped('a"b\\c\n\t\r\b\f\x00\x1f/'), b'"a\\"b\\\\c\\n\\t\\r\\b\\f\\u0000\\u001f/"')
+
+    def test_iso8601_edge_cases(self):
+        for valid in ('2026-12-15T08:00:00Z', '2026-12-15t08:00:00z', '2026-12-15 08:00:00Z',
+                      '2026-12-15T08:00:00.123456789Z', '2026-12-15T08:00:00+08:00', '2026-12-15T08:00:00-0530',
+                      '2026-12-15T08:00:00+23:59', '2024-02-29T00:00:00Z', '0001-01-01T00:00:00Z',
+                      '9999-12-31T23:59:59Z', '  2026-12-15T08:00:00Z \n', '2026-12-15T08:00:00-00:00'):
+            self.assertIsNotNone(parse_iso8601(valid), valid)
+        for bad in ('2026-12-15T08:00:00.Z', '2026-12-15T08:00:00+08', '2026-12-15T08:00:00+24:00',
+                    '2026-12-15T08:00:00+08:60', '2026-12-15T08:00:00', '2026-02-29T00:00:00Z',
+                    '2026-13-01T00:00:00Z', '2026-12-15T24:00:00Z', '2026-12-15T23:59:60Z',
+                    '0000-01-01T00:00:00Z', '2026-12-15T08:00:00ZZ', '２０２６-12-15T08:00:00Z', ''):
+            self.assertIsNone(parse_iso8601(bad), bad)
+
+    def test_classify_bytes_matrix(self):
+        cases = [
+            ('HTTP/1.1 401 Unauthorized', models.AUTH_REQUIRED),
+            ('status code = 401', models.AUTH_REQUIRED),
+            ('status:\n401', models.AUTH_REQUIRED),
+            ('Please Sign In', models.AUTH_REQUIRED),
+            ('timed out and unauthorized', models.AUTH_REQUIRED),
+            ('unauthorized proxy 407', models.PROCESS_FAILED),
+            ('authority expired', models.PROCESS_FAILED),
+            ('status401', models.PROCESS_FAILED),
+            ('design in', models.PROCESS_FAILED),
+            ('mtls', models.PROCESS_FAILED),
+            ('dnsmasq', models.PROCESS_FAILED),
+            ('connection refused then timed out', models.TIMEOUT),
+            ('502 Bad Gateway', models.NETWORK_FAILURE),
+            ('Σ offline', models.NETWORK_FAILURE),
+        ]
+        for text, expected in cases:
+            self.assertEqual(models.classify_bytes(text.encode('utf-8')), expected, text)
+
+    def test_codex_claude_antigravity_and_proxy_edge_cases(self):
+        from agent_quota.environment import system_proxy_environment
+        from agent_quota.macos import Number
+        # Codex: float IDs, error without message, empty rateLimitsByLimitId fallback, non-numeric usedPercent
+        self.assertIs(codex.parse_jsonrpc_line(b'{"id":1.0,"result":{}}'), codex.INITIALIZE_OK)
+        self.assertIsNone(codex.parse_jsonrpc_line(b'{"id":"1","result":{}}'))
+        self.assertEqual(kind(lambda: codex.parse_jsonrpc_line(b'{"id":2,"error":{"code":-32601}}')), models.PROCESS_FAILED)
+        snap = codex.parse_jsonrpc_line(b'{"id":2e0,"result":{"rateLimitsByLimitId":{},"rateLimits":{"primary":{"usedPercent":20}}}}')
+        self.assertEqual(snap.groups[0].windows[0].remaining_percent, 80)
+        self.assertEqual(kind(lambda: codex.parse_jsonrpc_line(b'{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":true}}}}')), models.INVALID_RESPONSE)
+
+        # Claude: string number parsing and diverse time zones / abbreviations
+        self.assertEqual(claude_code._string_number(' 2.5 '), 2.5)
+        self.assertTrue(math.isinf(claude_code._string_number('inf')))
+        self.assertTrue(math.isnan(claude_code._string_number('nan')))
+        for bad in ('', '1_0', '\n1', 'nan(\u212a)'):
+            self.assertIsNone(claude_code._string_number(bad), repr(bad))
+        now = 1_800_000_000.0
+        for expr in ('3pm (UTC)', '3pm (EST)', '3pm (BST)', '3pm (Factory)', '3pm (GMT+8)',
+                     '3pm (UTC+05:30)', '3pm (Asia/Tehran)', '11pm (Asia/Kolkata)',
+                     'Dec 31 11:59pm (Pacific/Kiritimati)', 'Jan 16 at 3pm (Europe/Paris)'):
+            self.assertIsNotNone(claude_code.parse_reset_text(expr, now), expr)
+        for bad in ('3pm (Mars/Olympus_Mons)', '3pm ()', '3pm\n(UTC)', 'Feb 29 3pm (UTC)', 'Jan 16 10000 3pm (UTC)'):
+            self.assertIsNone(claude_code.parse_reset_text(bad, now), bad)
+
+        # Antigravity: padded status, response error field, unknown window fallback, noisy extraction
+        ok = antigravity.parse_usage_output('{"status":" SUCCESS ","command":{"data":{"groups":[{"name":"Gemini","buckets":'
+                                            '[{"id":"a","window":" 24H ","remaining_fraction":0.5},{"id":"b","window":"monthly","remaining_fraction":0.2}]}]}}}')
+        self.assertEqual([w.period for w in ok.groups[0].windows], [('days', 1), models.UNKNOWN_PERIOD])
+        self.assertEqual(ok.groups[0].windows[1].caption, 'monthly')
+        self.assertEqual(kind(lambda: antigravity.parse_usage_output('{"status":"failed","response":"timed out"}')), models.TIMEOUT)
+        self.assertEqual(antigravity.extract_last_json_object('{"status":"a"}{"status":"b"}'), '{"status":"b"}')
+
+        # System proxy: IPv6 brackets, invalid hosts, exception cap and non-string rejection
+        env = system_proxy_environment({'HTTPEnable': Number(True, 1, True), 'HTTPProxy': '2001:db8::1',
+                                        'HTTPPort': Number(True, 3128), 'ExceptionsList': [f'h{i}' for i in range(70)]})
+        self.assertEqual(env['HTTP_PROXY'], 'http://[2001:db8::1]:3128')
+        self.assertEqual(len(env['NO_PROXY'].split(',')), 3 + 64)
+        for bad_host in ('fe80::1%en0', '[::1]', 'user@host', 'a' * 64 + '.com', 'a..b'):
+            self.assertEqual(system_proxy_environment({'HTTPSEnable': Number(True, 1), 'HTTPSProxy': bad_host, 'HTTPSPort': Number(True, 8443)}), {}, bad_host)
+        bad_exc = system_proxy_environment({'HTTPSEnable': Number(True, 1), 'HTTPSProxy': 'proxy.example.com',
+                                            'HTTPSPort': Number(True, 8443), 'ExceptionsList': ['x', 5]})
+        self.assertEqual(bad_exc['NO_PROXY'], 'localhost,127.0.0.1,::1')
+
+    def test_localtime_change_refreshes_tz_and_claude_reset(self):
+        from unittest.mock import patch
+        from agent_quota import tz as tzmod
+        now = 1_800_000_000.0  # 2027-01-15 08:00 UTC
+        old_state = (tzmod._current, tzmod._localtime_target, tzmod._tz_zone)
+        try:
+            tzmod._current = tzmod._localtime_target = None
+            tzmod._tz_zone = None  # simulate unset TZ so /etc/localtime is authoritative
+            claude_code._span_cache.pop(b'', None)
+            with patch.object(tzmod.os, 'readlink', return_value='/var/db/timezone/zoneinfo/America/Los_Angeles'):
+                la_zone = tzmod.current()
+                la_reset = claude_code.parse_reset_text('11pm', now)
+            self.assertEqual(la_zone.identifier, 'America/Los_Angeles')
+            with patch.object(tzmod.os, 'readlink', return_value='/var/db/timezone/zoneinfo/Asia/Tokyo'):
+                tokyo_zone = tzmod.current()
+                tokyo_reset = claude_code.parse_reset_text('11pm', now)
+            self.assertEqual(tokyo_zone.identifier, 'Asia/Tokyo')
+            self.assertIsNotNone(la_reset)
+            self.assertIsNotNone(tokyo_reset)
+            self.assertNotEqual(la_reset, tokyo_reset)
+            self.assertEqual(tokyo_reset, parse_iso8601('2027-01-15T23:00:00+09:00'))
+            self.assertEqual(la_reset, parse_iso8601('2027-01-15T23:00:00-08:00'))
+        finally:
+            tzmod._current, tzmod._localtime_target, tzmod._tz_zone = old_state
+            claude_code._span_cache.pop(b'', None)
+
+    def test_trusted_tool_dirs_cache_refreshes_after_ttl(self):
+        import tempfile
+        from unittest.mock import patch
+        from agent_quota import environment
+        with tempfile.TemporaryDirectory(prefix='aq-ttl-') as td:
+            new_bin = Path(td).resolve() / 'new-bin'
+            clock = [100.0]
+            saved = list(environment._trusted_cache)
+            try:
+                environment._trusted_cache[:] = [-1.0, None, ()]
+                with patch.object(environment, 'FIXTURES', True), \
+                        patch.object(environment, 'trusted_tool_paths', return_value=[str(new_bin)]), \
+                        patch.object(environment.time, 'monotonic', side_effect=lambda: clock[0]):
+                    env1 = environment.provider_environment(models.ANTIGRAVITY, [])
+                    self.assertNotIn(str(new_bin), env1['PATH'].split(':'))
+                    new_bin.mkdir(mode=0o700)
+                    clock[0] = 120.0  # within TTL -> still cached
+                    env2 = environment.provider_environment(models.ANTIGRAVITY, [])
+                    self.assertNotIn(str(new_bin), env2['PATH'].split(':'))
+                    clock[0] = 161.0  # past TTL -> refreshed and picks up new_bin
+                    env3 = environment.provider_environment(models.ANTIGRAVITY, [])
+                    self.assertIn(str(new_bin), env3['PATH'].split(':'))
+            finally:
+                environment._trusted_cache[:] = saved
 
 
 if __name__ == '__main__':
