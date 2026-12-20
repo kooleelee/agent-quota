@@ -1,4 +1,5 @@
 """Property-based regression suite turning every historical bug & counterexample into deterministic randomized tests."""
+import ast
 from contextlib import suppress
 import importlib.util
 import json
@@ -10,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -17,6 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agent_quota import mcp as aq_mcp, process as aq_process  # noqa: E402
 import build_support
 import claude_hook
 import install_agent_quota
@@ -72,6 +75,9 @@ class PropLanguageAndHookTests(unittest.TestCase):
             # Control chars \x1c-\x1f must not be stripped away into a valid code (C12 cross-language parity)
             for ctrl in ('\x1c', '\x1d', '\x1e', '\x1f'):
                 self.assertEqual(ADAPTER._language(f'{ctrl}zh', {'LANG': 'en_US.UTF-8'}), 'en')
+            # CE-17a: non-ASCII case-folding characters (Kelvin sign U+212A, long s U+017F) must not fold into ASCII codes
+            for non_ascii in ('\u212ao', '\u212aO', 'e\u017f', '\u017fh'):
+                self.assertEqual(ADAPTER._language(non_ascii, {'LANG': 'zh_CN.UTF-8'}), 'zh', repr(non_ascii))
             # Explicit environ must ignore os.environ
             with mock.patch.dict(os.environ, {'LC_ALL': 'zh_CN.UTF-8'}):
                 self.assertEqual(ADAPTER._language(None, {'LANG': 'en_US.UTF-8'}), 'en')
@@ -318,6 +324,19 @@ class PropInstallerTests(unittest.TestCase):
                     import runpy
                     runpy.run_path(str(d / 'build_support.py'))
 
+    def test_prop_launcher_path_injection_safety_ce10(self):
+        rng = random.Random(SEED + 8)
+        tricky = ['"""', "'''", '"', "'", '\\', '\n', '\r', ' + str(1/0) + ', '{}', '; import os', '$(id)']
+        for _ in range(150):
+            folder = '/tmp/aq-' + ''.join(rng.choice(tricky) for _ in range(rng.randint(1, 5)))
+            src = build_support.PROGRAM.format(version=build_support.VERSION, folder=folder)
+            tree = ast.parse(src)
+            self.assertEqual(len(tree.body), 4, src)
+            # Statement 2 must be sys.path.insert(0, <exact literal folder>)
+            call = tree.body[1].value
+            self.assertIsInstance(call, ast.Call)
+            self.assertEqual(call.args[1].value, folder)
+
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS runtime')
 class PropProgramTests(unittest.TestCase):
@@ -451,6 +470,110 @@ class PropProgramTests(unittest.TestCase):
                     env = dict(self.env); env[var] = bad_val
                     out = subprocess.check_output([str(self.binary), 'en', '--layout', 'monospace'], env=env, text=True, timeout=10)
                     self.assertIn(f'Invalid or unsafe {var}', out, f'Failed to reject {var}={bad_val!r}: {out}')
+
+    def test_prop_mcp_duplicate_args_limits_and_cancellation_ce12(self):
+        rng = random.Random(SEED + 9)
+        called = []
+        sess = aq_mcp.Session('chat', lambda: called.append(1) or {})
+        # CE-12: duplicate keys where first value is invalid must NEVER pass via last-wins shadowing
+        bad_pairs = [
+            b'"layout":"wide","layout":"chat"',
+            b'"layout":"bad","layout":"monospace"',
+            b'"language":"fr","language":"en"',
+            b'"language":"zh\\n","language":"zh"',
+            b'"extra":1,"layout":"chat"',
+        ]
+        for i in range(100):
+            pair = rng.choice(bad_pairs)
+            out = bytearray()
+            sess._receive(b'{"jsonrpc":"2.0","id":' + str(i).encode() + b',"method":"tools/call","params":{"name":"acc_usage","arguments":{' + pair + b'}}}', out)
+            reply = json.loads(out.decode())
+            self.assertIs(reply['result']['isError'], True, pair)
+            self.assertEqual(len(sess.pending), 0)
+            self.assertEqual(called, [])
+        # Pending cap (128), duplicate pending ID (-32600), and float-equivalent cancellation
+        sess = aq_mcp.Session('chat', lambda: {})
+        sess.flight = object()  # simulate an in-flight query without writing to real stdout fd 1
+        out = bytearray()
+        for i in range(1, 129):
+            sess._receive(f'{{"jsonrpc":"2.0","id":{i},"method":"tools/call","params":{{"name":"acc_usage"}}}}'.encode(), out)
+        self.assertEqual(len(sess.pending), 128)
+        # Duplicate pending ID -> -32600
+        dup_out = bytearray()
+        sess._receive(b'{"jsonrpc":"2.0","id":1.0,"method":"tools/call","params":{"name":"acc_usage"}}', dup_out)
+        self.assertEqual(json.loads(dup_out.decode())['error']['code'], -32600)
+        # 129th pending request -> -32000
+        cap_out = bytearray()
+        sess._receive(b'{"jsonrpc":"2.0","id":999,"method":"tools/call","params":{"name":"acc_usage"}}', cap_out)
+        self.assertEqual(json.loads(cap_out.decode())['error']['code'], -32000)
+        # Cancel via float-equivalent requestId removes pending slot
+        sess._receive(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5.0}}', bytearray())
+        self.assertEqual(len(sess.pending), 127)
+
+    def test_prop_bare_locale_utf8_and_pep538_isolation(self):
+        rng = random.Random(SEED + 10)
+        bare_locales = ['zh_CN', 'en_US', 'de_DE', 'ja_JP', 'fr_FR', 'C', 'POSIX']
+        # 1. Bare locales without codeset must never crash agent-quota or claude_hook.py under /usr/bin/python3
+        for _ in range(8):
+            loc = rng.choice(bare_locales)
+            env = {'HOME': str(self.folder), 'PATH': '/usr/bin:/bin', 'LANG': loc}
+            ver = subprocess.run([str(ROOT / 'agent-quota'), '--version'], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(ver.returncode, 0, f'LANG={loc}: {ver.stderr}')
+            self.assertIn(build_support.VERSION, ver.stdout)
+            hook = subprocess.run(['/usr/bin/python3', '-I', '-X', 'utf8', '-B', str(ROOT / 'claude_hook.py')],
+                                  input='{"hook_event_name":"UserPromptExpansion","command_name":"other"}',
+                                  env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(hook.returncode, 0, f'hook LANG={loc}: {hook.stderr}')
+        # 2. PEP 538 LC_CTYPE=C.UTF-8 coercion must NOT leak into child CLIs when LC_CTYPE was unset
+        with tempfile.TemporaryDirectory(prefix='aq-pep538-') as td:
+            d = Path(td).resolve()
+            prog = fixture_program(d / 'agent-quota')
+            seen = d / 'seen_lc_ctype'
+            agy = d / 'agy'
+            agy.write_text(f"#!/bin/sh\nprintf '%s' \"${{LC_CTYPE-UNSET}}\" > {shlex.quote(str(seen))}\n"
+                           "printf '{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Pro\",\"buckets\":[{\"id\":\"a\",\"window\":\"5h\",\"remaining_fraction\":0.5}]}]}}}\\n'\n")
+            agy.chmod(0o700)
+            env = {'HOME': str(d), 'TMPDIR': str(d), 'PATH': '/usr/bin:/bin', 'LANG': 'C'}
+            subprocess.run([str(prog), 'en', '--layout', 'monospace'], env=env, capture_output=True, text=True, timeout=15, check=True)
+            self.assertEqual(seen.read_text(), 'UNSET', 'PEP 538 LC_CTYPE leaked into child CLI!')
+
+    def test_prop_child_closes_output_but_outlives_timeout(self):
+        # v3.0.0 Fix: a child that closes stdout/stderr early MUST still be stopped at the deadline
+        env = {'PATH': '/usr/bin:/bin'}
+        # Case A: closes output early, exits before timeout -> succeeds with captured stdout
+        res = aq_process.run_one_shot('/bin/sh', ['-c', 'printf ok; exec >&- 2>&-; sleep 0.05'], env, timeout=2.0)
+        self.assertEqual(res.exit_code, 0)
+        self.assertEqual(res.stdout, b'ok')
+        # Case B: closes output early, ignores SIGTERM and sleeps past timeout -> must raise TIMEOUT promptly
+        start = time.monotonic()
+        with self.assertRaises(aq_process.ProcessRunnerError) as cm:
+            aq_process.run_one_shot('/bin/sh', ['-c', "trap '' TERM; printf hi; exec >&- 2>&-; sleep 30"], env, timeout=0.3)
+        elapsed = time.monotonic() - start
+        self.assertEqual(cm.exception.reason, aq_process.TIMEOUT)
+        self.assertLess(elapsed, 3.0, f'hung waiting for child after closed pipes: {elapsed:.2f}s')
+
+    def test_prop_line_session_epipe_preserves_stderr_classification_ce22(self):
+        # CE-22: when a child writes stderr and exits (closing stdin) before follow-up write,
+        # EPIPE must still classify the drained stderr instead of discarding it as PROCESS_FAILED.
+        env = {'PATH': '/usr/bin:/bin'}
+        from agent_quota import models as aq_models
+        cases = [
+            ('Error: not logged in', aq_models.AUTH_REQUIRED),
+            ('dial tcp: connection refused', aq_models.NETWORK_FAILURE),
+            ('context deadline exceeded', aq_models.TIMEOUT),
+            ('', aq_models.PROCESS_FAILED),
+        ]
+        for msg, expected in cases:
+            script = f"printf 'init\\n'; printf '%s\\n' {shlex.quote(msg)} >&2; exit 1"
+
+            def on_line(_line, _eof, write):
+                time.sleep(0.05)  # guarantee child has exited and closed stdin so write hits EPIPE
+                write(b'follow-up\n')
+                return None
+
+            with self.assertRaises(aq_models.ProviderError) as cm:
+                aq_process.run_line_session('/bin/sh', ['-c', script], env, 5.0, 4096, 65536, 50, b'hi\n', on_line)
+            self.assertEqual(cm.exception.kind, expected, repr(msg))
 
 
 if __name__ == '__main__':

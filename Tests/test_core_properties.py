@@ -3,21 +3,25 @@
 Every historically fixed bug becomes a randomized invariant with a fixed seed; set AGENT_QUOTA_PROP_SEED to
 explore other inputs. Module numbers follow the original Swift suite.
 """
+import json
+import math
 import os
 from pathlib import Path
 import random
+import re
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from agent_quota import models  # noqa: E402
+from agent_quota import environment, jsonvalue, models, process  # noqa: E402
 from agent_quota.environment import safe_canonical_directory, system_proxy_environment  # noqa: E402
 from agent_quota.macos import Number  # noqa: E402
-from agent_quota.models import QuotaGroup, QuotaWindow, UNKNOWN_PERIOD, classify_failure, parse_iso8601  # noqa: E402
-from agent_quota.process import BoundedBuffer  # noqa: E402
+from agent_quota.models import QuotaGroup, QuotaWindow, UNKNOWN_PERIOD, classify_bytes, classify_failure, parse_iso8601  # noqa: E402
+from agent_quota.process import BoundedBuffer, TerminationGuard  # noqa: E402
 from agent_quota.providers import antigravity, claude_code, codex  # noqa: E402
 from agent_quota.report import group_titles, is_language_preference, period_label, quota_heading, render, use_english  # noqa: E402
 from agent_quota.text import grapheme_count, sanitize_text  # noqa: E402
@@ -355,6 +359,245 @@ class CorePropertyTests(unittest.TestCase):
             self.assertEqual(exceeded, total > cap)
             if exceeded and not any(b in (0x20, 0x0A) for b in data):
                 self.assertEqual(buffer.safe_utf8_text(), '', 'a truncated single token must be dropped')
+
+    # Module 9: v3.0.0 fixes & invariant audit counterexamples (CE-1..CE-21)
+
+    def test_jsonvalue_grammar_depth_surrogates_numbers_and_spans(self):
+        r = self.r
+        # Unterminated top-level string with escape rejected; nesting limit 64 containers (65 rejected, 64+leaf rejected)
+        self.assertIs(jsonvalue.parse(b'"a\\"b'), jsonvalue.MISSING)
+        self.assertIsNot(jsonvalue.parse(b'[' * 64 + b']' * 64), jsonvalue.MISSING)
+        self.assertIs(jsonvalue.parse(b'[' * 65 + b']' * 65), jsonvalue.MISSING)
+        self.assertIs(jsonvalue.parse(b'[' * 64 + b'1' + b']' * 64), jsonvalue.MISSING)
+        # Lone surrogates, NaN/Infinity/overflow rejected; -0 keeps sign; Int64 bounds exact
+        for bad in (b'"\\ud800"', b'"\\udfff"', b'NaN', b'Infinity', b'-Infinity', b'1e400', b'{"a":1,}'):
+            self.assertIs(jsonvalue.parse(bad), jsonvalue.MISSING, bad)
+        neg0 = jsonvalue.parse(b'-0')
+        self.assertTrue(isinstance(neg0, float) and math.copysign(1.0, neg0) < 0)
+        self.assertEqual(jsonvalue.int64(jsonvalue.parse(b'9223372036854775807')), (1 << 63) - 1)
+        self.assertEqual(jsonvalue.int64(jsonvalue.parse(b'-9223372036854775808')), -(1 << 63))
+        self.assertIsNone(jsonvalue.int64(jsonvalue.parse(b'9223372036854775808')))
+        self.assertIsNone(jsonvalue.int64(jsonvalue.parse(b'true')))
+
+        # Reference byte-level object scanner (oracle matching Swift scanJSONObjectSpans) vs scan_object_spans
+        def ref_spans(data):
+            spans, depth, in_str, esc, start = [], 0, False, False, -1
+            for i, b in enumerate(data):
+                if depth > 0 and in_str:
+                    if esc:
+                        esc = False
+                    elif b == 92:
+                        esc = True
+                    elif b == 34:
+                        in_str = False
+                elif depth > 0 and b == 34:
+                    in_str = True
+                elif b == 123:
+                    if depth == 0:
+                        start = i
+                    depth += 1
+                elif b == 125 and depth > 0:
+                    depth -= 1
+                    if depth == 0 and start >= 0:
+                        spans.append((start, i + 1))
+                        start = -1
+            return spans, depth
+
+        pieces = [b'{"k":"v"}', b'{"a":{"b":[1,2,"}\\"{"],"c":"\\u00e9"}}', b'log prefix ', b'\n',
+                  b'{"x":"hello \\\\"}', b'stray "quote ', b'unclosed { ', b'{"bad":NaN}', b'{"trail":1,}',
+                  b'\xe4\xb8\xad', b'{"n":42}']
+        for _ in range(500):
+            buf = b''.join(r.choice(pieces) for _ in range(r.randint(1, 10)))
+            self.assertEqual(jsonvalue.scan_object_spans(buf), ref_spans(buf), repr(buf))
+
+    def test_codex_canonical_duplicate_keys_last_wins_ce18(self):
+        r = self.r
+        pairs = [('\u00e9', 'e\u0301'), ('\u00fc', 'u\u0308'), ('\u00f1', 'n\u0303'), ('\u00e0', 'a\u0300')]
+        for _ in range(150):
+            nfc, nfd = r.choice(pairs)
+            first_used, last_used = r.randint(0, 100), r.randint(0, 100)
+            a, b = (nfc, nfd) if r.random() < 0.5 else (nfd, nfc)
+            raw = (f'{{"jsonrpc":"2.0","id":2,"result":{{"rateLimitsByLimitId":{{'
+                   f'"{a}":{{"primary":{{"usedPercent":{first_used}}}}},'
+                   f'"{b}":{{"primary":{{"usedPercent":{last_used}}}}}}}}}}}').encode('utf-8')
+            snap = codex.parse_jsonrpc_line(raw)
+            self.assertIsNotNone(snap)
+            self.assertEqual(len(snap.groups), 1, raw)
+            self.assertEqual(snap.groups[0].windows[0].remaining_percent, models.rounded(100 - last_used))
+
+    def test_claude_19_digit_overflow_and_noisy_model_call_ce1(self):
+        r, now = self.r, parse_iso8601('2026-12-14T19:08:00-08:00')
+        # 19..40 digits after colon must never crash and must treat that line as unreadable
+        for _ in range(100):
+            digits = str(r.randint(1, 9)) + ''.join(str(r.randint(0, 9)) for _ in range(r.randint(18, 39)))
+            windows, _ = claude_code.parse_usage_text(f'Current session: {digits}% used\n', now)
+            self.assertEqual(windows, [], digits)
+        # CE-1: noisy model-call JSON + later clean valid usage JSON MUST still raise ModelCallDetected
+        noisy_prefixes = [b'WARN ', b'DEBUG [init]: ', b'\xff\xfe ', b'prefix {"ok":true} ']
+        call_objs = [b'{"num_turns":1}', b'{"total_cost_usd":0.01}', b'{"local_command":"compact"}', b'{"num_turns":"3"}']
+        for _ in range(150):
+            clean = b'{"is_error":false,"num_turns":0,"result":"Current session: ' + str(r.randint(0, 100)).encode() + b'% used"}'
+            first = r.choice(noisy_prefixes) + r.choice(call_objs)
+            payload = (first + b'\n' + clean + b'\n') if r.random() < 0.5 else (clean + b'\n' + first + b'\n')
+            with self.assertRaises(claude_code.ModelCallDetected, msg=repr(payload)):
+                claude_code.parse_usage_command_output(payload, b'', 0, now)
+
+    def test_claude_dst_30min_multi_transition_and_span_cache_ce2_ce3_ce6(self):
+        r = self.r
+        # CE-2: Australia/Lord_Howe 30-minute fall-back (02:00 +11:00 -> 01:30 +10:30 on 2027-04-04)
+        t1 = parse_iso8601('2027-04-04T01:45:00+11:00')
+        t2 = parse_iso8601('2027-04-04T01:45:00+10:30')
+        for days_after in (10, 40, 100, 150):
+            now_after = t2 + days_after * 86_400
+            self.assertEqual(claude_code.parse_reset_text('Apr 4 2027 1:45am (Australia/Lord_Howe)', now_after), t2)
+        for days_before in (10, 40, 100, 150):
+            now_before = t1 - days_before * 86_400
+            self.assertEqual(claude_code.parse_reset_text('Apr 4 2027 1:45am (Australia/Lord_Howe)', now_before), t1)
+        # CE-3: Africa/Casablanca multi-transition Ramadan span uses exact zone.offset(now)
+        from agent_quota import tz as tzmod
+        casa = tzmod.from_identifier('Africa/Casablanca')
+        cur, transitions = parse_iso8601('2026-01-01T00:00:00Z'), []
+        for _ in range(8):
+            nxt = casa.next_transition(cur)
+            if nxt is None or nxt > parse_iso8601('2028-01-01T00:00:00Z'):
+                break
+            transitions.append(nxt); cur = nxt + 1
+        pair = next(((a, b) for a, b in zip(transitions, transitions[1:]) if b - a < 70 * 86_400), None)
+        self.assertIsNotNone(pair)
+        t_after = float(int(pair[1] // 86_400 + 2) * 86_400 + 23 * 3600 + 30 * 60)
+        got = claude_code.parse_reset_text('11:45pm (Africa/Casablanca)', t_after)
+        expected = 23 * 3600 + 15 * 60 if casa.offset(t_after) == 3600 else 15 * 60
+        self.assertIsNotNone(got)
+        self.assertLess(abs((got - t_after) - expected), 1.0)
+        # CE-5 & CE-6: poisoning with 100 invalid TZ names cannot block valid TZ caching or grow unbounded
+        claude_code._span_cache.clear(); claude_code._bad_tz_cache.clear()
+        for i in range(100):
+            self.assertIsNone(claude_code.parse_reset_text(f'3pm (Mars/Bogus_{i}_{r.randint(1,999)})', 1_800_000_000.0))
+        self.assertLessEqual(len(claude_code._bad_tz_cache), 64)
+        self.assertIsNotNone(claude_code.parse_reset_text('3pm (America/Los_Angeles)', 1_800_000_000.0))
+        self.assertIn(b'America/Los_Angeles', claude_code._span_cache)
+
+    def test_group_titles_prepend_idempotence_ce8(self):
+        r, w = self.r, QuotaWindow(('days', 1), 1, models.UNTOUCHED)
+        pool = ['\u0600', '\u0601', '\u0600\u0600', '\u0600 ', ' \u0600', '\u0600A', 'A\u0600', '\u0301', '\u200d', '🇺🇸', '']
+        for _ in range(250):
+            k = r.randint(1, 12)
+            groups = [QuotaGroup(''.join(r.choice(pool) for _ in range(r.randint(1, 4))), [w]) for _ in range(k)]
+            titles = group_titles(groups)
+            self.assertEqual(len(titles), k)
+            self.assertEqual(len(set(titles)), k, titles)
+            self.assertTrue(all(grapheme_count(t) <= models.TITLE_LIMIT for t in titles))
+            self.assertEqual(group_titles([QuotaGroup(t, [w]) for t in titles]), titles)
+
+    def test_natural_key_strict_weak_ordering_ce19(self):
+        r = self.r
+        # Explicit historical cycle counterexample + randomized triples
+        tokens = ['00a', '000', '0b', 'v20.1.0', 'v20.01.0', 'v20.2.0', 'v20.10.0', '0', '00', '0a', 'a0', 'a00']
+        for _ in range(40):
+            tokens.append(''.join(r.choice('0129abv.-') for _ in range(r.randint(0, 8))))
+        keys = [environment._natural_key(s) for s in tokens]
+        for _ in range(500):
+            a, b, c = r.choice(keys), r.choice(keys), r.choice(keys)
+            self.assertFalse(a < a)
+            if a < b:
+                self.assertFalse(b < a)
+            if a < b and b < c:
+                self.assertTrue(a < c)
+        # Sorting is permutation-invariant
+        sample = list(dict.fromkeys(tokens))[:25]
+        expected = sorted(sample, key=environment._natural_key, reverse=True)
+        for _ in range(20):
+            shuffled = list(sample); r.shuffle(shuffled)
+            self.assertEqual(sorted(shuffled, key=environment._natural_key, reverse=True), expected)
+
+    def test_termination_guard_concurrent_invariants_ce21(self):
+        r = self.r
+
+        class FakeProc:
+            def __init__(self, exit_after):
+                self.pid = -1
+                self.returncode = None
+                self._exit_after = exit_after
+                self.signals = []
+                self.waited = False
+                self._lock = threading.Lock()
+
+            def poll(self):
+                with self._lock:
+                    if self.returncode is None and len(self.signals) >= self._exit_after:
+                        self.returncode = 0
+                    return self.returncode
+
+            def send_signal(self, sig):
+                with self._lock:
+                    assert not self.waited, 'signal sent after wait/reap (PID reuse hazard!)'
+                    self.signals.append(sig)
+                    if sig == 9 or len(self.signals) >= self._exit_after:
+                        self.returncode = -sig
+
+            def wait(self):
+                with self._lock:
+                    self.waited = True
+                    if self.returncode is None:
+                        self.returncode = 0
+                    return self.returncode
+
+        for _ in range(100):
+            proc = FakeProc(exit_after=r.choice([0, 1, 2, 99]))
+            guard = TerminationGuard(proc)
+            reasons_seen = []
+
+            def worker(action):
+                if action == 'abort':
+                    guard.abort(r.choice([process.TIMEOUT, process.CANCELLED, process.OUTPUT_LIMIT_EXCEEDED]))
+                elif action == 'complete':
+                    guard.mark_logical_completion()
+                else:
+                    guard.ensure_reaped(0.0)
+                reasons_seen.append(guard.stop_reason)
+
+            threads = [threading.Thread(target=worker, args=(r.choice(['abort', 'complete', 'reap']),)) for _ in range(6)]
+            for t in threads: t.start()
+            for t in threads: t.join()
+            guard.ensure_reaped(0.0)
+            self.assertLessEqual(proc.signals.count(15), 1, 'SIGTERM sent more than once')
+            non_none = [x for x in reasons_seen if x != process.NONE]
+            self.assertLessEqual(len(set(non_none)), 1, f'stop_reason mutated: {non_none}')
+
+    def test_classify_bytes_and_monotone_error_extract(self):
+        r = self.r
+        # Reference classify_bytes checks exact priority & suppression rules across noisy multi-line logs
+        noise_pool = ['I1206 starting service', 'Notice: warm cache', 'Error: exit status 1', "Run 'agy usage --help'", 'ok line']
+        cases = [
+            ('HTTP/2 401 Unauthorized', models.AUTH_REQUIRED),
+            ('HTTP 407 Proxy Authentication Required', models.PROCESS_FAILED),
+            ('HTTP 407 Proxy Authentication Required: connection refused', models.NETWORK_FAILURE),
+            ('TLS certificate authority expired', models.NETWORK_FAILURE),
+            ('dial tcp: connection refused', models.NETWORK_FAILURE),
+            ('context deadline exceeded', models.TIMEOUT),
+        ]
+        for _ in range(200):
+            target_line, expected_kind = r.choice(cases)
+            lines = [r.choice(noise_pool) for _ in range(r.randint(2, 12))]
+            lines.insert(r.randint(0, len(lines)), target_line)
+            blob = '\n'.join(lines)
+            detail = antigravity.extract_meaningful_error_detail(blob)
+            self.assertEqual(classify_bytes(detail.encode('utf-8')), expected_kind, (target_line, detail))
+        # Cross-line suppression must match full unpruned scan (never skip auth line when 407/authority exists elsewhere)
+        for sup in ('HTTP 407 Proxy error', 'certificate authority unknown'):
+            blob = '\n'.join([*noise_pool, 'HTTP/2 401 Unauthorized', sup, 'I1206 done'])
+            detail = antigravity.extract_meaningful_error_detail(blob)
+            self.assertEqual(classify_bytes(detail.encode('utf-8')), models.AUTH_REQUIRED, (sup, detail))
+
+    def test_chat_layout_whatsapp_invariance(self):
+        r, now = self.r, 1797304080.0
+        wa_re = re.compile(r'[ \t]{2,}')
+        for _ in range(200):
+            period = r.choice([('hours', 5), ('days', 7), ('minutes', 90), UNKNOWN_PERIOD])
+            state = r.choice([models.UNTOUCHED, models.UNKNOWN, models.Scheduled(now + r.randint(60, 900_000))])
+            row = render(QuotaWindow(period, r.randint(0, 100) / 100, state), terminal=False, period_width=r.randint(2, 4), now=now)
+            self.assertEqual(wa_re.sub(' ', row), row, repr(row))
+            self.assertNotIn('  ', row)
 
 
 if __name__ == '__main__':

@@ -178,6 +178,16 @@ Fixed in 3.0:
 - The 2.x hook and `install.command` started Python without `-X utf8` (see above).
 - Where 2.x trapped, 3.0 keeps going: duplicate or canonically equal Codex `rateLimitsByLimitId` keys (the
   last one wins); 19 or more digits after the colon in a Claude `/usage` line (the line is unreadable).
+- Claude Code `decode_last_json` no longer stops before scanning inline object spans when a prioritizing
+  model-call object is prefixed with non-JSON noise and followed by a clean JSON line.
+- Claude Code reset parsing now resolves non-60-minute DST fall-backs (such as 30 minutes in
+  `Australia/Lord_Howe`) and uses the exact `zone.offset(now)` on multi-transition spans (such as
+  `Africa/Casablanca` Ramadan transitions).
+- `report.group_titles` keeps Prepend-character titles (such as `U+0600`) idempotent under `QuotaGroup`
+  sanitization, MCP `tools/call` rejects invalid shadowed duplicate `layout` arguments immediately,
+  Node version sorting uses a strict total natural-order key without comparison cycles, and
+  `process.run_line_session` classifies drained `stderr` on `EPIPE` instead of discarding it as a generic
+  process failure.
 
 Accepted:
 

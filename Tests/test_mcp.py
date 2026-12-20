@@ -36,7 +36,8 @@ async def check():
                 header = text.splitlines()[0]
                 rows = [line for line in text.splitlines() if '% · ' in line]
                 assert rows, 'No quota rows returned'
-                labels = [row.split()[0] for row in rows]
+                raw_labels = [row.split()[0] for row in rows]
+                labels = [label.rstrip('\u2800') if params['layout'] == 'chat' else label for label in raw_labels]
                 assert all(re.fullmatch(r'(?:[𝟶-𝟿]+[𝚍𝚑𝚖]|\?\?)',label) for label in labels)
                 width = max(map(len,labels))
                 if params['layout'] == 'monospace':
@@ -44,6 +45,7 @@ async def check():
                     assert all(line.index('%') == 13 + width and line.index('·') == 15 + width for line in rows)
                     assert all(not c.isspace() or c in ' \n' for c in text)
                 else:
+                    assert all(len(raw) == width for raw in raw_labels)
                     assert header.replace('\u2800', ' ').split() == ['剩余额度', '距重置'] and '\u2800' in header and '  ' not in text
                 print('OK: acc_usage', params['language'], params['layout'])
 

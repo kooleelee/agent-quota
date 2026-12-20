@@ -1,8 +1,4 @@
-"""One module per provider, so different agents can port and own them independently.
-
-`default_providers()` keeps the Swift order (`ProviderRegistry` in Models.swift): Codex, Claude Code, Antigravity.
-Each provider has `provider` (models.Provider) and `fetch()` → ProviderSnapshot, raising ProviderError.
-"""
+"""Provider registry in Swift 2.x display order: Codex, Claude Code, Antigravity."""
 
 
 def default_providers():

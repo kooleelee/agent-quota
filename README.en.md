@@ -2,7 +2,7 @@
 
 # Agent Quota
 
-[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v3.0.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
+[简体中文](README.md) · **English** · [Agent install guide / AGENTS.md](AGENTS.md) · `v3.1.0` · [Releases](https://github.com/kooleelee/agent-quota/releases)
 
 Check remaining Codex, Claude Code and Antigravity (Gemini) quota on your Mac. Each row shows the window, remaining quota bar, percentage left and time until reset.
 
@@ -100,7 +100,7 @@ bash install.command --target openmausbot --dry-run
 bash install.command --target openmausbot
 ```
 
-- `--dry-run` writes nothing. If this version is already installed, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or an existing version directory. Running without arguments shows terminal instructions. Installing takes a few seconds: the program (a Python launcher and the `agent_quota` package, with precompiled bytecode) goes to `~/.local/share/agent-quota/<target>/3.0.0/`, entry point `agent-quota` there, run by the system `/usr/bin/python3`. It does not edit client settings.
+- `--dry-run` writes nothing. If this version is already installed, the installer reuses it and prints the entry again. Both preview and installation stop on unsafe paths or an existing version directory. Running without arguments shows terminal instructions. Installing takes a few seconds: the program (a Python launcher and the `agent_quota` package, with precompiled bytecode) goes to `~/.local/share/agent-quota/<target>/3.1.0/`, entry point `agent-quota` there, run by the system `/usr/bin/python3`. It does not edit client settings.
 - Select exactly one target. The installer refuses to overwrite an existing executable. For manual MCP setup, use the printed absolute path and copy each item in `args` as a separate argument.
 - Add only the printed entry. In [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/main/docs/custom-mcp-servers.md), prefer built-in MCP management. Otherwise paste the JSON under Plugins → MCP servers → Add server. Bot-added servers start disabled. Review and enable `acc` in the app.
 - Once `acc_usage` appears, ask: “Call acc_usage and show the output unchanged.” Its optional `language` accepts `zh` or `en`.
@@ -119,7 +119,7 @@ bash install.command --target openmausbot
 For `--target cli`, run the printed path or set this alias for the current shell:
 
 ```bash
-alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.0.0/agent-quota"'
+alias agent-quota='"$HOME/.local/share/agent-quota/cli/3.1.0/agent-quota"'
 agent-quota --version
 ```
 

@@ -1,15 +1,9 @@
 #!/usr/bin/python3 -I -X utf8
-"""Agent Quota: `agent-quota [zh|en] [--layout chat|monospace]`, or `agent-quota --mcp` for MCP clients.
-
--X utf8 is required: without it Python 3.9 exits before running any code when LANG names a locale
-without a codeset, such as LANG=en_US or LANG=zh_CN ("nl_langinfo(CODESET) failed").
-"""
+"""Agent Quota CLI & MCP entry point (-X utf8 avoids Python 3.9 CODESET abort on bare locales)."""
 import os
 import sys
 
-# -I leaves the script's folder off sys.path; add the package folder explicitly.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-
 from agent_quota.cli import main  # noqa: E402
 
 if __name__ == '__main__':
