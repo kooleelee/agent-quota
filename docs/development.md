@@ -146,7 +146,7 @@ Full lifecycle from code changes through CI, release, and every distribution cha
 | 5. Fast-forward `main` | All changes | Push `origin/main`, remove temp branch/worktree (self-hosted Git installs & Claude marketplace live) |
 | 6. Tag & GitHub Release | Releases only | `vX.Y.Z`, bilingual GitHub Release, `agent-quota--vX.Y.Z` via `claude plugin tag` |
 | 7. Hermes plugin catalog | Releases only | New PR to `NousResearch/hermes-agent` (`plugin-catalog/agent-quota.yaml`) |
-| 8. Claude official directory | First listing / verify | Submit & manage at `https://claude.ai/directory/manage` (never PR `anthropics/claude-plugins-official`) |
+| 8. Claude Code marketplace | Releases only | Self-hosted `.claude-plugin/marketplace.json` (already live at Stage 5/6); do not submit to Anthropic's official directory without a Verified organization |
 | 9. Live smoke test | Optional / as needed | `/acc` in fresh Hermes & Claude Code sessions, `acc_usage` in MCP (never post real quota numbers) |
 
 ### 1. Branch & develop / 分支与开发
@@ -241,13 +241,13 @@ The Hermes catalog lives in `NousResearch/hermes-agent` at `plugin-catalog/agent
    ```
 4. Commit, push `catalog/agent-quota-X.Y.Z` to `kooleelee/hermes-agent`, and open a PR to `NousResearch/hermes-agent` (`chore(plugin-catalog): bump agent-quota to X.Y.Z`) summarizing the compare range (`<old-sha>...<new-sha>`), changes affecting Hermes, repo files Hermes does not load, and the exact verification commands/results. Clean up `/tmp/hermes-agent-catalog` and `/tmp/aq-release`.
 
-### 8. Sync Claude Code Marketplace & Official Directory / Claude Code 市场与官方目录
+### 8. Claude Code Marketplace distribution / Claude Code 市场分发
 
-- **Self-hosted marketplace** (`.claude-plugin/marketplace.json`): already updated automatically at Stage 5 (`main`) and tagged at Stage 6 (`agent-quota--vX.Y.Z`). Users update via `claude plugin marketplace update agent-quota && claude plugin update agent-quota@agent-quota`.
-- **Anthropic official plugin directory** (`anthropic-plugin-directory` / `claude.ai/plugins`):
+- **Official distribution channel (self-hosted marketplace):** Agent Quota distributes on Claude Code via this repository's `.claude-plugin/marketplace.json`. It is already live after Stage 5 (`main`) and tagged at Stage 6 (`agent-quota--vX.Y.Z`). Users install with `claude plugin marketplace add kooleelee/agent-quota && claude plugin install agent-quota@agent-quota`, and update with `claude plugin marketplace update agent-quota && claude plugin update agent-quota@agent-quota`.
+- **Anthropic official directory (`claude.ai/directory/manage`) & `anthropics/claude-plugins-official`:**
   - **Do not** open pull requests to `anthropics/claude-plugins-official` (that repository hosts Anthropic's own plugins only).
-  - **Initial submission (manual web step):** Sign in to **[https://claude.ai/directory/manage](https://claude.ai/directory/manage)** with a paid Claude plan (`Pro`/`Max`/`Team`/`Enterprise`), connect GitHub repository `https://github.com/kooleelee/agent-quota`, run automated validation/safety scanning, and publish once approved.
-  - **Subsequent releases:** Once listed, pushing new commits/tags to the connected GitHub repository triggers automatic directory scanning and rollout; check the portal only if you want to monitor review status.
+  - **Do not** submit to `claude.ai/directory/manage` from a personal or unverified account: Anthropic's directory blocks hooks (`UserPromptExpansion` or any other hook type) and local scripts/executables for non-Verified organizations.
+  - Only revisit official directory submission if the project is ever published under an Anthropic **Verified organization** (which would also require reading `CLAUDE_PLUGIN_DATA` from the environment instead of passing it as a CLI argument in `hooks/hooks.json`, and submitting the Claude plugin from a dedicated subfolder without repo-root `AGENTS.md` / Hermes files).
 
 ### 9. Local live verification / 本机实测验收（按需）
 
