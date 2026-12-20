@@ -57,4 +57,6 @@ In a few lines: installed, updated (old → new version) or already current; whe
 
 ## For contributors / 贡献者
 
-Read [docs/development.md](docs/development.md) first. Run `python3 -B -m unittest discover -v -s Tests` in a scratch environment. This skips the optional SDK test. For full verification use Python 3.10+ with `mcp` installed and add `AGENT_QUOTA_SDK_TEST=1` before `python3`; a missing SDK then fails the run. These are offline contributor checks, not installation steps.
+Read [docs/development.md](docs/development.md) first, including its [End-to-end development & release workflow](docs/development.md#end-to-end-development--release-workflow--开发与发布完整流程) (branch/worktree → version sync → local tests & plugin validation → CI green → fast-forward `main` → GitHub Release & `claude plugin tag` → Hermes catalog PR → Claude Directory). When developing or releasing, follow that sequence proactively and hand off directly to the next stage (or state any manual web step clearly) instead of waiting to be asked what comes next.
+
+Run `python3 -B -m unittest discover -v -s Tests` in a scratch environment. This skips the optional SDK test. For full verification use Python 3.10+ with `mcp` installed and add `AGENT_QUOTA_SDK_TEST=1` before `python3`; a missing SDK then fails the run. These are offline contributor checks, not installation steps.

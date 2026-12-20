@@ -130,3 +130,126 @@ How the entry points run the program:
   does). Use a worktree: `git worktree add -b <topic> ~/agent-quota-<topic> main`.
 - `main` holds releases only: every push to it reaches Hermes users who installed from Git.
   Work on a branch, wait for CI, then fast-forward `main`.
+
+## End-to-end development & release workflow / 开发与发布完整流程
+
+从改代码、测试、CI 到发版及各渠道分发的完整顺序。Coding agent 在推进开发或发版任务时应按此顺序衔接执行（遇到需要人工登录网页的步骤时直接说明进度与入口），无需等用户反复追问「下一步做什么」。
+
+Full lifecycle from code changes through CI, release, and every distribution channel. Coding agents working on changes or releases should follow this sequence end to end (and state the next step clearly when manual web login is required).
+
+| Stage | Scope | Gate / Artifact |
+|---|---|---|
+| 1. Branch & develop | All changes | Worktree/topic branch off `main` |
+| 2. Version & docs sync | Releases only | `plugin.yaml` + `build_support.py --update-docs` |
+| 3. Local verification | All changes | Unit tests + Hermes validate + Claude directory strict validate |
+| 4. Push branch & CI | All changes | GitHub Actions `.github/workflows/test.yml` all green |
+| 5. Fast-forward `main` | All changes | Push `origin/main`, remove temp branch/worktree (self-hosted Git installs & Claude marketplace live) |
+| 6. Tag & GitHub Release | Releases only | `vX.Y.Z`, bilingual GitHub Release, `agent-quota--vX.Y.Z` via `claude plugin tag` |
+| 7. Hermes plugin catalog | Releases only | New PR to `NousResearch/hermes-agent` (`plugin-catalog/agent-quota.yaml`) |
+| 8. Claude official directory | First listing / verify | Submit & manage at `https://claude.ai/directory/manage` (never PR `anthropics/claude-plugins-official`) |
+| 9. Live smoke test | Optional / as needed | `/acc` in fresh Hermes & Claude Code sessions, `acc_usage` in MCP (never post real quota numbers) |
+
+### 1. Branch & develop / 分支与开发
+
+- Create an isolated worktree so the main checkout stays on `main`:
+  ```sh
+  git worktree add -b <topic> /tmp/agent-quota-<topic> main
+  ```
+- Follow all [Rules](#rules--规则) (Python 3.9 stdlib only, `-I -X utf8`, lazy imports, one module per provider).
+
+### 2. Bump version & sync metadata / 升版本号与同步元数据（仅发版）
+
+- Skip this stage for pure docs/CI maintenance that does not ship a new version.
+- Update `version` in `plugin.yaml`, then sync generated version references:
+  ```sh
+  /usr/bin/python3 -B build_support.py --update-docs
+  ```
+  This updates `README.md`, `README.en.md`, `.claude-plugin/plugin.json`, and `agent_quota/constants.py`.
+- If user-facing behavior, commands, local reads, or compatibility changed, update `README.md`, `README.en.md`, `AGENTS.md`, `.claude-plugin/marketplace.json`, and `docs/development.md`.
+
+### 3. Local verification / 本地全套校验
+
+Run all three checks before pushing:
+
+```sh
+# 1) Offline unit & property tests (add AGENT_QUOTA_SDK_TEST=1 on Python 3.10+ with `mcp`)
+/usr/bin/python3 -B -m unittest discover -v -s Tests
+
+# 2) Hermes plugin validation in a clean HERMES_HOME (expect: security scan safe, isolation host)
+HERMES_HOME="$(mktemp -d)" hermes plugins validate .
+
+# 3) Claude Code plugin & directory strict validation (expect: 0 errors, 0 warnings, 0 findings)
+claude plugin validate --profile directory --strict .
+```
+
+### 4. Push branch & wait for CI / 推送分支并等待 CI 全绿
+
+- Commit cleanly on the topic branch and push (`git push -u origin <topic>`). Never push untested changes straight to `main`.
+- Wait for `.github/workflows/test.yml` to finish green on macOS (system Python 3.9 offline suite + Python 3.12 `AGENT_QUOTA_SDK_TEST=1` MCP SDK suite) with no new workflow deprecation warnings.
+
+### 5. Fast-forward `main` & clean up / 合入 `main` 并清理
+
+```sh
+git -C <main-checkout> merge --ff-only <topic>
+git -C <main-checkout> push origin main
+git -C <main-checkout> worktree remove /tmp/agent-quota-<topic>
+git -C <main-checkout> branch -d <topic>
+git -C <main-checkout> push origin --delete <topic>
+```
+
+Once `origin/main` is pushed, Git-based Hermes installs and the self-hosted Claude Code marketplace (`kooleelee/agent-quota`) immediately serve the new commit. Stop here for docs/CI-only commits; continue to Stages 6–9 for releases.
+
+### 6. Tag & GitHub Release / 打标签与发布 GitHub Release（仅发版）
+
+Run against the release commit on `main` (before any post-release docs-only commits):
+
+```sh
+# 1) Annotated SemVer tag
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
+
+# 2) Bilingual GitHub Release
+gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <release-notes.md>
+
+# 3) Claude Code plugin release tag ({name}--v{version}, checks plugin.json vs marketplace.json)
+claude plugin tag . --push
+```
+
+### 7. Update Hermes plugin catalog / 提交 Hermes 官方插件目录 PR（仅发版）
+
+The Hermes catalog lives in `NousResearch/hermes-agent` at `plugin-catalog/agent-quota.yaml`. Every release requires a **new PR** pinning the exact 40-character release commit SHA (branches, tags, and short SHAs are rejected by Hermes catalog CI).
+
+1. Sync your fork and sparse-checkout the catalog entry + validator:
+   ```sh
+   gh repo sync kooleelee/hermes-agent -b main
+   git clone --depth 1 --filter=blob:none --sparse https://github.com/kooleelee/hermes-agent.git /tmp/hermes-agent-catalog
+   git -C /tmp/hermes-agent-catalog sparse-checkout set --no-cone /plugin-catalog/agent-quota.yaml /scripts/validate_plugin_catalog.py
+   git -C /tmp/hermes-agent-catalog checkout -b catalog/agent-quota-X.Y.Z
+   ```
+2. Resolve the full 40-char SHA (`git rev-parse vX.Y.Z^{commit}`) and update `sha`, `version`, and `docs_url` (plus `requires_hermes` / `description` / `capabilities` if changed) in `plugin-catalog/agent-quota.yaml`.
+3. Validate the exact release archive and catalog YAML before opening the PR:
+   ```sh
+   # Export exact pinned commit archive
+   rm -rf /tmp/aq-release && mkdir -p /tmp/aq-release
+   git archive <40-char-sha> | tar -x -C /tmp/aq-release
+
+   # Hermes plugin + catalog-entry validation (expect: security scan safe, Validation passed)
+   HERMES_HOME="$(mktemp -d)" hermes plugins validate /tmp/aq-release --install-deps --catalog-entry /tmp/hermes-agent-catalog/plugin-catalog/agent-quota.yaml
+
+   # Upstream catalog schema validator (requires ruamel.yaml, available in Hermes's bundled Python)
+   python3 /tmp/hermes-agent-catalog/scripts/validate_plugin_catalog.py /tmp/hermes-agent-catalog/plugin-catalog/agent-quota.yaml
+   ```
+4. Commit, push `catalog/agent-quota-X.Y.Z` to `kooleelee/hermes-agent`, and open a PR to `NousResearch/hermes-agent` (`chore(plugin-catalog): bump agent-quota to X.Y.Z`) summarizing the compare range (`<old-sha>...<new-sha>`), changes affecting Hermes, repo files Hermes does not load, and the exact verification commands/results. Clean up `/tmp/hermes-agent-catalog` and `/tmp/aq-release`.
+
+### 8. Sync Claude Code Marketplace & Official Directory / Claude Code 市场与官方目录
+
+- **Self-hosted marketplace** (`.claude-plugin/marketplace.json`): already updated automatically at Stage 5 (`main`) and tagged at Stage 6 (`agent-quota--vX.Y.Z`). Users update via `claude plugin marketplace update agent-quota && claude plugin update agent-quota@agent-quota`.
+- **Anthropic official plugin directory** (`anthropic-plugin-directory` / `claude.ai/plugins`):
+  - **Do not** open pull requests to `anthropics/claude-plugins-official` (that repository hosts Anthropic's own plugins only).
+  - **Initial submission (manual web step):** Sign in to **[https://claude.ai/directory/manage](https://claude.ai/directory/manage)** with a paid Claude plan (`Pro`/`Max`/`Team`/`Enterprise`), connect GitHub repository `https://github.com/kooleelee/agent-quota`, run automated validation/safety scanning, and publish once approved.
+  - **Subsequent releases:** Once listed, pushing new commits/tags to the connected GitHub repository triggers automatic directory scanning and rollout; check the portal only if you want to monitor review status.
+
+### 9. Local live verification / 本机实测验收（按需）
+
+- Start a fresh session in Hermes and Claude Code and send `/acc`; for MCP clients, call `acc_usage` once.
+- Never post real quota percentages or account output in public PRs, issues, or release notes.
